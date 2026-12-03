@@ -2,7 +2,7 @@
 
 MoonELAN 是面向 ELAN EAF 语料的 MoonBit 文件处理与层级标注库。它提供两层公共接口：EAF 3.0 文件模型负责标准结构验证与信息保留，语义模型负责受约束的层级校验、引用安全编辑和数据集导出。调用者不必为了使用图编辑能力而把合法的未知时间、控制词表或帧时间从原始文件中删除。
 
-模块：`y666-sos/moonelan@0.3.0`。许可证：MIT。
+模块：`y666-sos/moonelan@0.3.1`。许可证：MIT。
 
 ## 用户与工作流
 
@@ -15,13 +15,13 @@ MoonELAN 是面向 ELAN EAF 语料的 MoonBit 文件处理与层级标注库。�
 
 ## 安装与快速开始
 
-固定验证工具链 MoonBit `0.10.18+6c83a7f62`，对应 moon `0.1.20261028`；依赖 `Milky2018/xml@0.6.1`。不声称这是当前最新工具链。
+固定验证工具链 `moon/moonrun 0.1.20261029`、`moonc 0.10.19+97801ee1b`（2026-10-30 官方稳定构建）；依赖 `Milky2018/xml@0.6.1`。
 
 ```sh
-moon add y666-sos/moonelan@0.3.0
+moon add y666-sos/moonelan@0.3.1
 ```
 
-在使用包的 `moon.pkg` 中添加：
+在包含调用代码 `main.mbt` 的包目录下创建或编辑 `moon.pkg`，添加：
 
 ```moonbit
 import {

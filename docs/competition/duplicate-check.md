@@ -44,7 +44,7 @@
 | [forey217/moonged@0.2.0](https://github.com/forey217/moonged) | 模型、解析、关系查询、夹具 | 家谱直接替代，淘汰 |
 | [lqhy1234567/moonbit-vcd@0.3.1](https://github.com/lqhy1234567/moonbit-vcd) | parser、parser_test、fixture_validation_test、接口 | 波形直接替代，淘汰 |
 | [IvanAXu/BioSeqs@0.1.14](https://github.com/paipai-Studio/BioSeqs) | src/abi.mbt、test/moonbit/abi_test.mbt、接口 | 测序直接替代，淘汰；Apache-2.0，不拷贝源码/夹具 |
-| [Zh666-lab/moontextgrid@0.1.0](https://github.com/Zh666-lab/moontextgrid) | README、完整指纹、模型/区间实现、接口和测试；平面点层/区间层时间分区 | 相邻语料格式；不实现父层 DAG、跨层引用、继承时间和前驱链。保留 EAF 图核心，避免再做通用平面区间/重叠分析库 |
+| [Zh666-lab/moontextgrid@0.2.1](https://github.com/Zh666-lab/moontextgrid) | README、公开接口、模型与工作流；Praat TextGrid 点层/区间层、裁剪拼接、重叠与标注一致性 | 相邻语料格式；项目 README 明确不支持 ELAN。数据模型不实现 EAF 父层 DAG、跨层引用、继承时间和符号前驱链。保留 EAF 图核心，避免再做通用平面区间/重叠分析库 |
 | [Milky2018/xml@0.6.1](https://mooncakes.io/docs/Milky2018/xml) | Reader / Writer 接口、实现和实际集成 | 可复用基础设施，直接依赖；不自造 XML 词法解析器，不计入源码量 |
 | [walkzzz/moon-geometry@0.251.0](https://github.com/walkzzz/moon-geometry) | README、公开接口、模块树；曲线和网格细分 | subdivision 近词命中，领域不同 |
 | [Juwan-Hwang/moon-certified@0.1.1](https://github.com/Juwan-Hwang/moon-certified) | 模块树、通用算法实现及精确语义词搜索 | 通用图/数据结构，不是语料标注图 |
@@ -67,3 +67,11 @@
 在本次修订发布前重新查询 MoonCakes（每条 limit 100）：EAF 和 ELAN 均仅返回本项目的 0.2.0；pympi、annotation graph、controlled vocabulary 返回的其它结果分别为名称模糊匹配、GraphQL/通用图工具、协议字段等相邻能力，未显示可直接替代 EAF 3.0 文件校验、引用安全编辑与词表工作流的实现。GitHub 仓库检索 `EAF language:MoonBit`、`ELAN language:MoonBit` 各返回本仓库一项，incomplete_results=false。此次增强仍延续原项目能力，不创建另一个同核心项目。
 
 上述是有时间和查询边界的复查，不覆盖未索引或私有项目，也不把搜索未命中作为绝对唯一性结论。通用 XML 库是底层依赖而非 EAF 校验与图编辑的直接替代；成熟 ELAN/pympi 是格式和互操作参考，不是 MoonBit 同生态重复实现。
+
+## 2026-12-03 当前注册表与相邻项目复核
+
+使用本机 MoonBit CLI 对 `ELAN`、`EAF`、`linguistic annotation`、`TextGrid`、`annotation graph`、`time subdivision`、`controlled vocabulary` 和精确模块名 `y666-sos/moonelan` 执行 `moon search --limit 100`。精确模块查询及 EAF/ELAN/语言标注查询当前仅返回本项目公开版本 `0.3.0`；TextGrid 查询返回 `Zh666-lab/moontextgrid@0.2.1`。`moon search` 是注册表发现手段，不据此断言整个生态不存在其它实现。
+
+复核 MoonTextGrid 的公开 MoonCakes 文档和 GitHub README：其定位为 Praat TextGrid 内存处理，涵盖点/区间层、裁剪拼接、重叠和一致性评估；README 明确将 ELAN 列为不支持。其文本编码、时间区间算法和语料用途与 MoonELAN 相邻，但不构成 EAF 文件模型与引用层语义的直接替代。当前查重支持“本轮已查公开范围内未发现直接替代项”，不支持全生态唯一性或组委会认可结论。
+
+本地 `moon.mod` 声明 `0.3.1`，但截至本次查询 MoonCakes 公开 manifest 的 `latest_version` 仍为 `0.3.0`，公开版本列表只有 `0.3.0`、`0.2.0`、`0.1.0`。因此不能把本地 0.3.1 描述为已发布；无缓存消费者对 0.3.1 的安装/运行尚未完成。

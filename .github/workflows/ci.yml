@@ -10,6 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        moonbit_version: [0.10.19+97801ee1b, 1.0.0-rc1+3c0520448]
         target: [wasm-gc, wasm, js, native]
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +24,7 @@ jobs:
           python-version: '3.12'
       - name: Install pinned official MoonBit SDK
         env:
-          MOONBIT_INSTALL_VERSION: 0.10.18+6c83a7f62
+          MOONBIT_INSTALL_VERSION: ${{ matrix.moonbit_version }}
         run: |
           curl --fail --location https://cli.moonbitlang.com/install/unix.sh -o /tmp/moonbit-install.sh
           bash /tmp/moonbit-install.sh
