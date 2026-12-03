@@ -30,6 +30,7 @@ jobs:
           bash /tmp/moonbit-install.sh
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       - name: Inspect sources and generated interfaces
+        if: contains(matrix.moonbit_version, '0.10.19')
         run: |
           moon version --all
           moon update
