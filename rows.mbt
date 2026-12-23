@@ -1,5 +1,6 @@
 ///|
 /// One annotation with resolved time, hierarchy path and sibling position.
+#derive(Debug, Eq)
 pub(all) struct CorpusRow {
   tier : String
   participant : String
@@ -10,7 +11,7 @@ pub(all) struct CorpusRow {
   span : Span
   sibling_index : Int32
   value : String
-} derive(Debug, Eq)
+}
 
 ///|
 pub extend CorpusRow with @debug.Debug::{to_repr}
@@ -44,6 +45,7 @@ pub fn corpus_rows(d : Document) -> Array[CorpusRow] raise EafError {
 
 ///|
 /// A dataset record can retain real unaligned boundaries without guessing times.
+#derive(Debug, Eq)
 pub(all) struct CorpusRecord {
   tier : String
   participant : String
@@ -55,7 +57,7 @@ pub(all) struct CorpusRecord {
   cv_entry : String?
   sibling_index : Int32
   value : String
-} derive(Debug, Eq)
+}
 
 ///|
 pub extend CorpusRecord with @debug.Debug::{to_repr}

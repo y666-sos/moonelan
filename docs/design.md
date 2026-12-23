@@ -27,7 +27,7 @@ Structured standard metadata lives in `Extensions`: schema-shaped elements, and 
 
 ## EAF 3.0 file endpoint (0.3.0)
 
-`EafFile` is a separate structured format model. Grammar facts are generated from a hash-pinned EAF 3.0 XSD and excluded from production LOC. Validation covers declared elements/attributes, child particles, lexical types, ID/IDREF and EAF keys. `parse_file` and `write_file` preserve standard semantic content, including frame units, custom constraint descriptions, metadata and CV resources. File validity is separate from graph editing policy: `file_document` explicitly rejects unsupported policy projections rather than silently interpreting frame values as milliseconds.
+`EafFile` is a separate structured format model. In 0.3.2 `grammar.mbt` checks allowable fields and walks child sequences in order. `schema.mbt` checks value domains, namespace bindings, ID/IDREF and EAF keys. The only schema reader is in the independent Python tests. `parse_file` and `write_file` preserve standard semantic content, including frame units, custom constraint descriptions, metadata and CV resources. File validity is separate from graph editing policy: `file_document` explicitly rejects unsupported policy projections rather than silently interpreting frame values as milliseconds.
 
 Time slots, spans and offsets now use Int64; TIME_VALUE remains restricted to the schema's unsignedInt range, while media/link origins use the full signed long range. Signed decimal parsing checks the negative accumulator before arithmetic; resampling checks the final standard range and positive-offset overflow. No boundary is interpolated.
 

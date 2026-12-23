@@ -1,27 +1,4 @@
 ///|
-priv struct SchemaAttribute {
-  name : String
-  kind : String
-  required : Bool
-  choices : Array[String]
-}
-
-///|
-priv struct SchemaChild {
-  names : Array[String]
-  minimum : Int32
-  maximum : Int32
-}
-
-///|
-priv struct SchemaRule {
-  type_name : String
-  attributes : Array[SchemaAttribute]
-  children : Array[SchemaChild]
-  textual : Bool
-}
-
-///|
 fn schema_token(value : String) -> String {
   id_words(value).join(" ")
 }
@@ -39,10 +16,7 @@ fn schema_shape(
   guard depth <= limits.depth else { raise Budget("EAF depth") }
   count.val += 1
   guard count.val <= limits.nodes else { raise Budget("EAF nodes") }
-  let rule = match eaf30_rule(e.name) {
-    Some(rule) => rule
-    None => raise Unsupported("element outside EAF 3.0: \{e.name}")
-  }
+  let (required, optional) = file_fields(e.name)
   let namespaces = inherited.copy()
   for (name, value) in e.attributes {
     if name.has_prefix("xmlns:") {
@@ -50,13 +24,15 @@ fn schema_shape(
       validate_xml_id(prefix)
       guard !value.is_empty() &&
         prefix != "xmlns" &&
-        (prefix != "xml" || value == "http://www.w3.org/XML/1998/namespace") else {
+        value != "http://www.w3.org/2000/xmlns/" &&
+        (prefix == "xml") == (value == "http://www.w3.org/XML/1998/namespace") else {
         raise Invalid("namespace binding")
       }
       namespaces[prefix] = value
     }
   }
   let seen : Map[String, Bool] = Map([])
+  let instance_fields : Map[String, Bool] = Map([])
   for (name, value) in e.attributes {
     guard !seen.contains(name) else { raise Invalid("duplicate attribute") }
     seen[name] = true
@@ -75,6 +51,10 @@ fn schema_shape(
         Some("http://www.w3.org/2001/XMLSchema-instance") else {
         raise Invalid("unbound or foreign instance attribute")
       }
+      guard !instance_fields.contains(parts[1]) else {
+        raise Invalid("duplicate schema instance attribute")
+      }
+      instance_fields[parts[1]] = true
       match parts[1] {
         "noNamespaceSchemaLocation" => ()
         "schemaLocation" => {
@@ -88,11 +68,12 @@ fn schema_shape(
             .split(":")
             .map(fn(s) { s.to_owned() })
             .collect()
-          let expected = rule.type_name
+          let type_name = instance_type(e.name)
+          let expected = type_name
             .split(":")
             .map(fn(s) { s.to_owned() })
             .collect()
-          guard !rule.type_name.is_empty() else {
+          guard !type_name.is_empty() else {
             raise Invalid("anonymous EAF type cannot be overridden")
           }
           if expected.length() == 1 {
@@ -112,68 +93,86 @@ fn schema_shape(
       }
       continue
     }
-    let spec = match
-      rule.attributes.iter().find_first(fn(a) { a.name == name }) {
-      Some(spec) => spec
-      None => raise Invalid("attribute outside EAF 3.0: \{name}")
+    guard required.contains(name) || optional.contains(name) else {
+      raise Invalid("attribute outside EAF 3.0: \{name}")
     }
     let token = schema_token(value)
-    if !spec.choices.is_empty() {
-      guard spec.choices.contains(value) else {
-        raise Invalid("EAF enumeration")
+    match name {
+      "TIME_ALIGNABLE" | "GRAPHIC_REFERENCES" => ignore(parse_boolean(token))
+      "TIME_VALUE" => ignore(parse_milliseconds(token))
+      "TIME_ORIGIN" => ignore(parse_signed_milliseconds(token))
+      "DATE" => validate_date(token)
+      "TIME_UNITS" => {
+        guard ["milliseconds", "NTSC-frames", "PAL-frames"].contains(value) else {
+          raise Invalid("time units")
+        }
       }
-    }
-    match spec.kind {
-      "boolean" => ignore(parse_boolean(token))
-      "unsignedInt" => ignore(parse_milliseconds(token))
-      "long" => ignore(parse_signed_milliseconds(token))
-      "dateTime" => validate_date(token)
-      "ID" => {
+      "DIRECTIONALITY" => {
+        guard ["undirected", "unidirectional", "bidirectional"].contains(value) else {
+          raise Invalid("link direction")
+        }
+      }
+      "TYPE" if e.name == "EXTERNAL_REF" => {
+        guard ["resource_url", "ecv", "cve_id", "lexen_id", "iso12620"].contains(
+          value,
+        ) else {
+          raise Invalid("external reference type")
+        }
+      }
+      "TIME_SLOT_ID"
+      | "ANNOTATION_ID"
+      | "LANGUAGE_CODE"
+      | "LANG_ID"
+      | "STEREOTYPE"
+      | "LEX_REF_ID"
+      | "EXT_REF_ID"
+      | "LINK_SET_ID"
+      | "REF_LINK_ID" => {
         validate_xml_id(token)
         guard !ids.contains(token) else { raise Invalid("duplicate XML ID") }
         ids[token] = true
       }
-      "IDREF" => {
-        validate_xml_id(token)
-        refs.push(token)
-      }
-      "IDREFS" => {
+      "TIME_SLOT_REF1"
+      | "TIME_SLOT_REF2"
+      | "ANNOTATION_REF"
+      | "PREVIOUS_ANNOTATION"
+      | "LANG_REF"
+      | "DEFAULT_LOCALE"
+      | "CONSTRAINTS"
+      | "LEXICON_REF"
+      | "REF1"
+      | "REF2"
+      | "EXT_REF"
+      | "REFS" => {
+        let multiple = name == "REFS" ||
+          (
+            name == "EXT_REF" &&
+            (
+              file_annotation(e) ||
+              ["REF_LINK_SET", "CROSS_REF_LINK", "GROUP_REF_LINK"].contains(
+                e.name,
+              )
+            )
+          )
         let words = id_words(value)
-        guard !words.is_empty() else { raise Invalid("empty IDREFS") }
+        guard !words.is_empty() && (multiple || words.length() == 1) else {
+          raise Invalid("reference cardinality")
+        }
         for id in words {
           validate_xml_id(id)
           refs.push(id)
         }
       }
-      "string" | "anyURI" => ()
-      _ => raise Invalid("unimplemented schema datatype")
+      _ => ()
     }
   }
-  for spec in rule.attributes {
-    guard !spec.required || seen.contains(spec.name) else {
-      raise Invalid("missing EAF attribute \{spec.name}")
+  for name in required {
+    guard seen.contains(name) else {
+      raise Invalid("missing EAF attribute \{name}")
     }
   }
   xml_text(e.text)
-  guard rule.textual || xml_space(e.text) else {
-    raise Invalid("text in structural EAF element")
-  }
-  let mut pos = 0
-  for group in rule.children {
-    let mut found = 0
-    while pos < e.children.length() &&
-          group.names.contains(e.children[pos].name) {
-      found += 1
-      pos += 1
-    }
-    guard found >= group.minimum &&
-      (group.maximum < 0 || found <= group.maximum) else {
-      raise Invalid("EAF child cardinality")
-    }
-  }
-  guard pos == e.children.length() else {
-    raise Invalid("EAF child placement or sequence")
-  }
+  check_content(e)
   for child in e.children {
     schema_shape(child, depth + 1, limits, count, ids, refs, namespaces)
   }

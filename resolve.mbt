@@ -1,8 +1,9 @@
 ///|
+#derive(Debug, Eq)
 pub(all) struct Span {
   start : Int64
   end : Int64
-} derive(Debug, Eq)
+}
 
 ///|
 pub extend Span with @debug.Debug::{to_repr}

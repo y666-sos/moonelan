@@ -1,9 +1,10 @@
 ///|
 /// Explicit annotation boundaries. None is an unaligned boundary, never zero.
+#derive(Debug, Eq)
 pub(all) struct Timing {
   start_ms : Int64?
   end_ms : Int64?
-} derive(Debug, Eq)
+}
 
 ///|
 pub extend Timing with @debug.Debug::{to_repr}

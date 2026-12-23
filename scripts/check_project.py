@@ -24,6 +24,10 @@ def metrics():
 
 
 def main():
+    tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
+    forbidden = ('eaf30_generated.mbt', 'build_eaf30_rules.py', '.xsd')
+    require(not any(name.lower().endswith(forbidden) for name in tracked if (ROOT / name).is_file()),
+            'Do not redistribute extracted rules, their generator or third-party schemas')
     rows = metrics()
     total = sum(row['substantive'] for row in rows)
     require(total >= 1500, 'Production MoonBit lines below 1500')
@@ -54,7 +58,7 @@ def main():
         require((ROOT / 'examples' / name / 'main.mbt').is_file(), 'Missing workflow: ' + name)
     tests = sum(len(re.findall(r'^test\s', p.read_text(encoding='utf-8-sig'), re.M))
                 for p in ROOT.glob('*_wbtest.mbt'))
-    require(tests >= 26, 'Expected semantic regression tests missing')
+    require(tests >= 50, 'Expected semantic regression tests missing')
     # This only rejects empty history entries; the purpose/scope of each commit is
     # reviewed separately in docs/competition/release-audit.md.
     commits = subprocess.check_output(['git', 'rev-list', '--reverse', 'HEAD'], cwd=ROOT,

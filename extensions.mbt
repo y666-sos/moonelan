@@ -1,20 +1,23 @@
 ///|
 /// Standard EAF metadata retained as structured XML, not opaque source text.
+#derive(Debug, Eq)
 pub(all) struct Element {
   name : String
   attributes : Array[(String, String)]
   text : String
   children : Array[Element]
-} derive(Debug, Eq)
+}
 
 ///|
 /// Additional standard attributes belong to the identified model object.
+#derive(Debug, Eq)
 pub(all) struct ObjectAttributes {
   id : String
   values : Array[(String, String)]
-} derive(Debug, Eq)
+}
 
 ///|
+#derive(Debug, Eq)
 pub(all) struct Extensions {
   elements : Array[Element]
   header_attributes : Array[(String, String)]
@@ -23,7 +26,7 @@ pub(all) struct Extensions {
   tier_attributes : Array[ObjectAttributes]
   type_attributes : Array[ObjectAttributes]
   annotation_attributes : Array[ObjectAttributes]
-} derive(Debug, Eq)
+}
 
 ///|
 pub extend Element with @debug.Debug::{to_repr}

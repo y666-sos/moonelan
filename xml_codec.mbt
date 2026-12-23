@@ -73,7 +73,7 @@ fn xml_tree(text : String, limits : Limits) -> XmlNode raise EafError {
       @xml.Decl(encoding~, ..) =>
         match encoding {
           Some(enc) => {
-            guard enc == "UTF-8" || enc == "utf-8" else {
+            guard enc.to_lower() == "utf-8" else {
               raise Unsupported("XML encoding; supply decoded UTF-8")
             }
           }

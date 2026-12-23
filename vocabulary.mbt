@@ -1,10 +1,11 @@
 ///|
+#derive(Debug, Eq)
 pub(all) struct VocabularyChoice {
   entry_id : String
   language : String
   value : String
   description : String
-} derive(Debug, Eq)
+}
 
 ///|
 pub extend VocabularyChoice with @debug.Debug::{to_repr}

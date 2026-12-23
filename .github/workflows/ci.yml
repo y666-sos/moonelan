@@ -10,7 +10,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        moonbit_version: [0.10.19+97801ee1b, 1.0.0-rc1+3c0520448]
         target: [wasm-gc, wasm, js, native]
     steps:
       - uses: actions/checkout@v4
@@ -24,38 +23,46 @@ jobs:
           python-version: '3.12'
       - name: Install pinned official MoonBit SDK
         env:
-          MOONBIT_INSTALL_VERSION: ${{ matrix.moonbit_version }}
+          SDK: 1.0.0-rc2%2Bca74ebe6d
         run: |
-          curl --fail --location https://cli.moonbitlang.com/install/unix.sh -o /tmp/moonbit-install.sh
-          bash /tmp/moonbit-install.sh
-          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 "https://cli.moonbitlang.com/binaries/$SDK/moonbit-linux-x86_64.tar.gz" -o sdk.tar.gz
+          curl -fsSL --retry 2 "https://cli.moonbitlang.com/cores/core-$SDK.tar.gz" -o core.tar.gz
+          echo 'bfc70b6806cc3f4bee8a15ef5ead4b74f152982801168cee663de4cc77d2d4ca  sdk.tar.gz' | sha256sum -c -
+          echo '34512ac4ba2847b4c372424dd068baf82a862a7c103bedac259f5b977cff8b64  core.tar.gz' | sha256sum -c -
+          export MOON_HOME="$RUNNER_TEMP/moon"
+          mkdir "$MOON_HOME"
+          tar xzf sdk.tar.gz -C "$MOON_HOME"
+          tar xzf core.tar.gz -C "$MOON_HOME/lib"
+          chmod +x "$MOON_HOME"/bin/*
+          export PATH="$MOON_HOME/bin:$PATH"
+          echo "$MOON_HOME/bin" >> "$GITHUB_PATH"
+          echo "MOON_HOME=$MOON_HOME" >> "$GITHUB_ENV"
+          cd "$MOON_HOME/lib/core"
+          grep -F 'version = "1.0.0-rc2+ca74ebe6d"' moon.mod
+          moon bundle --all
       - name: Resolve pinned dependencies
         run: moon update
       - name: Inspect sources and generated interfaces
-        if: contains(matrix.moonbit_version, '0.10.19')
         run: |
+          which moon moonc moonrun
+          moonc -v 2>&1 | grep -F '1.0.0-rc2+ca74ebe6d'
           moon version --all
           moon info
           moon fmt --check
           git diff --exit-code
           python scripts/check_project.py
       - name: Strict target validation and user workflows
-        env:
-          MOONBIT_STRICT: ${{ contains(matrix.moonbit_version, '0.10.19') }}
         run: |
-          strict_flag=()
-          if [[ "$MOONBIT_STRICT" == "true" ]]; then strict_flag=(--deny-warn); fi
-          moon check "${strict_flag[@]}" --target ${{ matrix.target }}
-          moon test "${strict_flag[@]}" --target ${{ matrix.target }}
-          moon build "${strict_flag[@]}" --target ${{ matrix.target }}
-          moon run examples/quickstart "${strict_flag[@]}" --target ${{ matrix.target }}
-          moon run examples/curate "${strict_flag[@]}" --target ${{ matrix.target }}
-          moon run examples/edit "${strict_flag[@]}" --target ${{ matrix.target }}
-          moon run examples/dataset "${strict_flag[@]}" --target ${{ matrix.target }}
+          moon check --deny-warn --target ${{ matrix.target }}
+          moon test --deny-warn --target ${{ matrix.target }}
+          moon build --deny-warn --target ${{ matrix.target }}
+          for demo in quickstart curate edit dataset compatibility foreign conformance; do
+            moon run "examples/$demo" --deny-warn --target ${{ matrix.target }}
+          done
       - name: Independent schema and corpus interoperability
         run: |
           python -m pip install -r scripts/requirements-oracle.txt
           python scripts/verify_interop.py --target ${{ matrix.target }}
           python scripts/verify_compatibility.py --target ${{ matrix.target }}
           python scripts/verify_conformance.py --target ${{ matrix.target }}
-          python scripts/build_eaf30_rules.py _build/oracle-schemas/eaf3.0.xsd --check

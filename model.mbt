@@ -1,43 +1,49 @@
 ///|
 /// Model errors carry structural identifiers, never annotation payloads.
+#derive(Debug)
 pub(all) suberror EafError {
   Invalid(String)
   Unsupported(String)
   Budget(String)
   Xml(String)
-} derive(Debug)
+}
 
 ///|
 /// The four EAF dependent tier stereotypes and a root tier.
+#derive(Debug, Eq)
 pub(all) enum Constraint {
   Independent
   TimeSubdivision
   IncludedIn
   SymbolicAssociation
   SymbolicSubdivision
-} derive(Debug, Eq)
+}
 
 ///|
+#derive(Debug, Eq)
 pub(all) struct LinguisticType {
   id : String
   constraint : Constraint
-} derive(Debug, Eq)
+}
 
 ///|
 /// Milliseconds are optional: None preserves an unaligned EAF time boundary.
+#derive(Debug, Eq)
 pub(all) struct TimeSlot {
   id : String
   milliseconds : Int64?
-} derive(Debug, Eq)
+}
 
 ///|
 /// Reference annotations inherit the complete interval of their referent.
+#derive(Debug, Eq)
 pub(all) enum Annotation {
   Aligned(String, String, String, String)
   Reference(String, String, String?, String)
-} derive(Debug, Eq)
+}
 
 ///|
+#derive(Debug, Eq)
 pub(all) struct Tier {
   id : String
   linguistic_type : String
@@ -45,18 +51,20 @@ pub(all) struct Tier {
   participant : String
   annotator : String
   annotations : Array[Annotation]
-} derive(Debug, Eq)
+}
 
 ///|
+#derive(Debug, Eq)
 pub(all) struct Media {
   url : String
   relative_url : String
   mime_type : String
   time_origin : Int64
-} derive(Debug, Eq)
+}
 
 ///|
 /// Public data is inspectable; every graph operation revalidates it.
+#derive(Debug, Eq)
 pub(all) struct Document {
   author : String
   date : String
@@ -67,16 +75,17 @@ pub(all) struct Document {
   types : Array[LinguisticType]
   tiers : Array[Tier]
   extensions : Extensions
-} derive(Debug, Eq)
+}
 
 ///|
+#derive(Debug, Eq)
 pub(all) struct Limits {
   input_units : Int32
   nodes : Int32
   depth : Int32
   tiers : Int32
   annotations : Int32
-} derive(Debug, Eq)
+}
 
 ///|
 pub fn default_limits() -> Limits {

@@ -2,7 +2,7 @@
 
 MoonELAN 是面向 ELAN EAF 语料的 MoonBit 文件处理与层级标注库。它提供两层公共接口：EAF 3.0 文件模型负责标准结构验证与信息保留，语义模型负责受约束的层级校验、引用安全编辑和数据集导出。调用者不必为了使用图编辑能力而把合法的未知时间、控制词表或帧时间从原始文件中删除。
 
-模块：`y666-sos/moonelan@0.3.1`。许可证：MIT。
+模块：`y666-sos/moonelan@0.3.2`。许可证：MIT。
 
 ## 用户与工作流
 
@@ -15,10 +15,10 @@ MoonELAN 是面向 ELAN EAF 语料的 MoonBit 文件处理与层级标注库。�
 
 ## 安装与快速开始
 
-固定验证工具链 `moon/moonrun 0.1.20261029`、`moonc 0.10.19+97801ee1b`（2026-10-30 官方稳定构建）；依赖 `Milky2018/xml@0.6.1`。
+固定验证工具链 `moon/moonrun 0.1.20261207`、`moonc` 和 `moonbitlang/core` 均为 `1.0.0-rc2+ca74ebe6d`（候选版）。依赖 `Milky2018/xml@0.6.1`。请在现有 MoonBit 模块的根目录执行：
 
 ```sh
-moon add y666-sos/moonelan@0.3.1
+moon add y666-sos/moonelan@0.3.2
 ```
 
 在包含调用代码 `main.mbt` 的包目录下创建或编辑 `moon.pkg`，添加：
@@ -27,7 +27,7 @@ moon add y666-sos/moonelan@0.3.1
 import {
   "y666-sos/moonelan" @eaf,
 }
-options("is-main": true)
+pkgtype(kind: "executable")
 ```
 
 保存为该包的 `main.mbt`，执行 `moon run 路径/到/这个包`：
@@ -68,7 +68,7 @@ fn main raise {
 | 标注重命名 | `file_rename_annotation` 同步标注、前驱和引用链接目标 |
 | 文本和时间编辑 | `file_set_value` 清除旧 CVE_REF；`file_set_time` 接受 Int64? |
 | 词表查询与选择 | `file_cv_value`、`file_select_cv` 原子选择文本、CVE_REF、LANG_REF |
-| 词表内容验证 | `file_validate_vocabularies(resources=...)`；外部资源须由调用者明确提供 |
+| 词表内容验证 | `file_validate_vocabularies(resources=...)`；外部资源须由调用者明确提供。优先用标注语言，其次继承层语言；两者都未指定才尝试已声明的语言。同一词条同语种有多个值时，不能按顺序猜选。 |
 | 进入图模型 | `file_document`，显式报出不支持的编辑策略 |
 | 图模型转文件 | `document_file`，不再混淆文件符合性与图约束 |
 
@@ -127,14 +127,13 @@ python -m pip install -r scripts/requirements-oracle.txt
 python scripts/verify_interop.py --target wasm-gc
 python scripts/verify_compatibility.py --target wasm-gc
 python scripts/verify_conformance.py --target wasm-gc
-python scripts/build_eaf30_rules.py _build/oracle-schemas/eaf3.0.xsd --check
 ```
 
-CI 配置对 wasm-gc、wasm、js、native 执行严格检查/测试/构建、用户工作流及三个独立验证程序。JS 需 Node.js；Linux native 需 C 编译器。Windows 本地未装 MSVC 和 Windows SDK，native 执行以 Linux CI 为准；配置存在不代表任何指定提交已通过 CI。
+CI 对 wasm-gc、wasm、js、native 分别执行严格检查、测试、构建、七个用户工作流及三个独立验证程序。JS 需 Node.js；Linux native 需 C 编译器。首次执行独立验证时须联网获取固定摘要的 XSD。运行库本身不读取 XSD。
 
 符合性矩阵从独立 Python 输入出发，以固定哈希上游 XSD 校验输入及输出，再调用公共 MoonBit 文件 API；覆盖全部 27 种元素及 98 项属性，包含合法边界与非法变体。另用 pympi-ling 1.70.2 读取三个文档核对关键字段；pympi 对 ID/提示属性有自身假设，不是通用符合性裁判。既有独立检查继续覆盖 40 文档 / 880 标注、16 组兼容组合 / 64 标注及一份外部工具生成输入，不以自写自读代替独立验证。
 
-具体检查范围、样本与证据见 [EAF 3.0 验证说明](docs/competition/conformance-0.3.0.md)，0.2.0 历史验证见 [兼容性验证](docs/competition/compatibility-0.2.0.md)。全部数据为原创合成样本，没有真实个人语料；没有组委会私有测试集，不声称通过官方复审。
+0.3.2 的矩阵包含 114 个合法、85 个非法案例，新增声明类型、编码、链接次序和基数变体。历史方法见 [0.3.0 验证说明](docs/competition/conformance-0.3.0.md) 和 [0.2.0 兼容性验证](docs/competition/compatibility-0.2.0.md)。全部数据为原创合成样本，没有真实个人语料；没有组委会私有测试集，不声称通过官方复审。
 
 ## 资源、安全与能力边界
 
@@ -144,6 +143,6 @@ CI 配置对 wasm-gc、wasm、js、native 执行严格检查/测试/构建、用
 
 ## 来源、许可与 AI 使用
 
-原创实现使用 MIT。运行时依赖 Apache-2.0 的 Milky2018/xml；独立测试使用 lxml 和 MIT 的 pympi-ling，非运行时依赖。EAF XSD 下载到忽略缓存且不再分发；生成器提取固定 schema 的结构事实，生成表不计入实质生产代码行数。未移植 ELAN 桌面程序或 pympi 实现。
+原创实现使用 MIT。运行时依赖 Apache-2.0 的 Milky2018/xml；lxml 和 pympi-ling 仅用于独立测试，均不随包分发。0.3.2 以手写 MoonBit 逻辑检查 EAF 结构，不包含历史自动提取表、生成器或 XSD。独立测试将 XSD 下载到忽略缓存。未移植 ELAN 桌面程序或 pympi 实现。旧版派生材料的权利边界见来源说明。
 
 AI 参与设计、实现、测试、调试和文档；提交者负责来源和结果审查。来源见 [PROVENANCE.md](PROVENANCE.md)，设计见 [docs/design.md](docs/design.md)，相邻方案见 [生态比较](docs/competition/duplicate-check.md)。

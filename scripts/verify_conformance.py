@@ -135,6 +135,30 @@ def build_cases(schema):
     r=parsed(BASE);r.set('{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation','https://example.org/eaf.xsd');r.find('TIER').set('{http://www.w3.org/2001/XMLSchema-instance}type','tierType');valid.append(('inherited-xsi',xml(r)))
     r=parsed(BASE);r.find('.//ANNOTATION_VALUE').text='literal <!DOCTYPE and <!ENTITY';valid.append(('literal-markup-text',xml(r)))
     cdata=BASE.replace('<ANNOTATION_VALUE>名词</ANNOTATION_VALUE>', '<ANNOTATION_VALUE><![CDATA[literal <!DOCTYPE and <!ENTITY]]></ANNOTATION_VALUE>',1);valid.append(('cdata-markup-literal',cdata))
+    valid.append(('mixed-case-encoding','<?xml version="1.0" encoding="uTf-8"?>'+BASE))
+    instance = '{http://www.w3.org/2001/XMLSchema-instance}type'
+    named = {el.get('name'):el.get('type') for el in xsd.findall('.//x:element',ns) if el.get('type')}
+    typed = parsed(BASE.replace('xmlns:xsi=', 'xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi=', 1))
+    for tag, typename in named.items():
+        next(typed.iter(tag)).set(instance, typename)
+    valid.append(('declared-instance-types',xml(typed)))
+    variation('wrong-instance-type','TIER',instance,'headType',False)
+    variation('single-external-ref','TIER','EXT_REF','er ecv',False)
+    variation('multi-external-ref','REF_LINK_SET/GROUP_REF_LINK','EXT_REF','er ecv')
+    reordered=parsed(BASE)
+    links=reordered.find('REF_LINK_SET')
+    links.insert(0, links[-1])
+    valid.append(('group-before-cross',xml(reordered)))
+    for label,path in [('time-order-twice','TIME_ORDER'),('choice-twice','.//ALIGNABLE_ANNOTATION')]:
+        root=parsed(BASE)
+        node=root.find(path)
+        duplicate=copy.deepcopy(node)
+        if path=='TIME_ORDER': duplicate.clear()
+        else: duplicate.set('ANNOTATION_ID','extra')
+        node.addnext(duplicate)
+        invalid.append((label,xml(root)))
+    invalid.append(('no-vocabulary','<CV_RESOURCE/>'))
+    invalid.append(('empty-entry','<CV_RESOURCE><CONTROLLED_VOCABULARY CV_ID="cv"><CV_ENTRY_ML CVE_ID="term"/></CONTROLLED_VOCABULARY></CV_RESOURCE>'))
     for name,text in valid:
         try: schema.assertValid(parsed(text))
         except Exception as e: raise AssertionError(name) from e

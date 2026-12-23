@@ -1,9 +1,10 @@
 ///|
 /// Complete structured EAF 3.0 interchange document (annotation or CV resource).
 /// Unlike Document this model does not impose time-aligned editing policies.
+#derive(Debug, Eq)
 pub(all) struct EafFile {
   root : Element
-} derive(Debug, Eq)
+}
 
 ///|
 pub extend EafFile with @debug.Debug::{to_repr}
@@ -221,18 +222,25 @@ pub fn file_cv_value(
       raise Invalid("missing: " + "external vocabulary " + cv_id)
     }
   }
+  let mut selected : String? = None
   for entry in vocabularies[0].children {
     if entry.name == "CV_ENTRY_ML" &&
       attr(entry.attributes, "CVE_ID") == Some(entry_id) {
       for v in entry.children {
         if v.name == "CVE_VALUE" &&
           attr(v.attributes, "LANG_REF").map(schema_token) == Some(language) {
-          return v.text
+          guard selected is None else {
+            raise Invalid("ambiguous CV entry/language")
+          }
+          selected = Some(v.text)
         }
       }
     }
   }
-  raise Invalid("missing: " + "CV entry/language")
+  match selected {
+    Some(text) => text
+    None => raise Invalid("missing: CV entry/language")
+  }
 }
 
 ///|
@@ -334,7 +342,11 @@ pub fn file_validate_vocabularies(
           } else {
             Some(candidates[0])
           }
-          let languages = if attr(a.attributes, "LANG_REF") is Some(language) {
+          let effective = match attr(a.attributes, "LANG_REF") {
+            Some(language) => Some(language)
+            None => attr(tier.attributes, "LANG_REF")
+          }
+          let languages = if effective is Some(language) {
             [schema_token(language)]
           } else {
             schema_select(file.root, ["LANGUAGE"]).map(fn(l) {
