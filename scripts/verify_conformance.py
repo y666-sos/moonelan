@@ -2,7 +2,7 @@
 
 Inputs are constructed in Python, validated by lxml's upstream XSD, then fed
 into the PUBLIC MoonBit file API. Invalid cases are independently XSD-invalid
-except for separately-labelled reference/security cases. No self-roundtrip
+except for the separately tested unsigned time spelling policy. No self-roundtrip
 alone is treated as proof of conformance. Generated runner is never published.
 """
 import argparse
@@ -52,7 +52,7 @@ def build_cases(schema):
     for unit in ['milliseconds','NTSC-frames','PAL-frames']:
         variation('unit-'+unit,'HEADER','TIME_UNITS',unit)
     for t in ['0','0000','2147483647','2147483648','4294967295','  004294967295  ']: variation('time-'+t,'TIME_ORDER/TIME_SLOT','TIME_VALUE',t)
-    for t in ['+0','-0','-0000','+4294967295','-1','4294967296','1.5','1e3','+','1 2','999999999999999999999999999']: variation('bad-time-'+t,'TIME_ORDER/TIME_SLOT','TIME_VALUE',t,False)
+    for t in ['-1','4294967296','1.5','1e3','+','1 2','999999999999999999999999999']: variation('bad-time-'+t,'TIME_ORDER/TIME_SLOT','TIME_VALUE',t,False)
     for origin in ['-9223372036854775808','9223372036854775807','+0009223372036854775807','-0','  20  ']:
         for tag in ['MEDIA_DESCRIPTOR','LINKED_FILE_DESCRIPTOR']: variation('long-'+tag+origin,'HEADER/'+tag,'TIME_ORIGIN',origin)
     for origin in ['-9223372036854775809','9223372036854775808','4.0']:
@@ -178,7 +178,23 @@ def build_cases(schema):
         try: schema.assertValid(parsed(text))
         except Exception as e: raise AssertionError(name) from e
     for name,text in invalid: assert not schema.validate(parsed(text)),name
-    return valid,invalid,{'element_declarations':len(elements),'attribute_declarations':len(covered),'covered_attributes':[t+'@'+a for t,a in sorted(covered)]}
+    # libxml2 2.11 and 2.14 disagree on signed spellings of unsignedInt.
+    # Check the same numeric values without the sign against the upstream XSD,
+    # and require the public API to reject every signed spelling on all hosts.
+    strict = []
+    reader_accepted = 0
+    for token in ('+0', '-0', '-0000', '+4294967295'):
+        root = parsed(BASE)
+        slot = root.find('TIME_ORDER/TIME_SLOT')
+        slot.set('TIME_VALUE', token[1:])
+        schema.assertValid(root)
+        slot.set('TIME_VALUE', token)
+        assert not re.fullmatch(r'[0-9]+', slot.get('TIME_VALUE').strip(' \t\r\n'))
+        reader_accepted += int(schema.validate(root))
+        strict.append(('strict-time-' + token, xml(root)))
+    return valid,invalid + strict,{'invalid_xsd_cases':len(invalid),
+        'strict_time_cases':len(strict),'strict_time_accepted_by_reader':reader_accepted,
+        'element_declarations':len(elements),'attribute_declarations':len(covered),'covered_attributes':[t+'@'+a for t,a in sorted(covered)]}
 
 def run(target):
     schema=load_schemas(ROOT/'_build/oracle-schemas')['3.0']
@@ -239,7 +255,7 @@ def run(target):
         assert saved.find('HEADER').get('TIME_UNITS')=='PAL-frames'
         assert saved.find('.//ALIGNABLE_ANNOTATION').get('CVE_REF')=='noun'
         assert saved.findtext('.//ANNOTATION_VALUE')=='noun'
-        evidence={'independent_reader_documents':3,'external_edit_workflow':True,'target':target,'valid_xsd_cases':len(valid),'invalid_xsd_cases':len(invalid),'mutated_workflow':True,'external_resource_resolution':True,'source_unchanged':True,**coverage}
+        evidence={'independent_reader_documents':3,'external_edit_workflow':True,'target':target,'valid_xsd_cases':len(valid),'mutated_workflow':True,'external_resource_resolution':True,'source_unchanged':True,**coverage}
         out=ROOT/'_build'/('eaf30-conformance-'+target+'.json');out.write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf8')
         print(json.dumps(evidence,ensure_ascii=False))
     finally:

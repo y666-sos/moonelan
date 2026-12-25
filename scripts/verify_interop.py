@@ -6,6 +6,8 @@ import io
 import json
 import subprocess
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -19,16 +21,38 @@ SCHEMAS = {
 }
 
 
+def download_schema(version):
+    # Both endpoints refer to the same pinned Git object. The caller verifies
+    # the bytes before caching; mismatched content is never retried or used.
+    name = f"src/main/resources/mpi/eudico/resources/EAFv{version}.xsd"
+    raw = f"https://raw.githubusercontent.com/chschenk/ELAN/{SCHEMA_REV}/{name}"
+    api = urllib.request.Request(
+        f"https://api.github.com/repos/chschenk/ELAN/contents/{name}?ref={SCHEMA_REV}",
+        headers={"Accept": "application/vnd.github.raw+json"},
+    )
+    requests = (raw, raw, api)
+    for attempt, request in enumerate(requests):
+        try:
+            with urllib.request.urlopen(request, timeout=40) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code != 429 and not 500 <= error.code < 600:
+                raise
+            if attempt == len(requests) - 1:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == len(requests) - 1:
+                raise
+        time.sleep(2 ** attempt)
+
+
 def load_schemas(directory):
     result = {}
     directory.mkdir(parents=True, exist_ok=True)
     for version, digest in SCHEMAS.items():
         path = directory / ("eaf" + version + ".xsd")
         if not path.exists():
-            url = ("https://raw.githubusercontent.com/chschenk/ELAN/" + SCHEMA_REV +
-                   "/src/main/resources/mpi/eudico/resources/EAFv" + version + ".xsd")
-            with urllib.request.urlopen(url, timeout=40) as response:
-                data = response.read()
+            data = download_schema(version)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("schema download hash mismatch")
             path.write_bytes(data)
