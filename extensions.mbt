@@ -114,16 +114,18 @@ fn object_attrs(
 fn extra_attrs(n : XmlNode, names : Array[String]) -> Array[(String, String)] {
   n.element.attributes
   .filter(fn(a) { names.contains(a.name) })
-  .map(fn(a) { (a.name, a.value) })
+  .map(fn(a) { (a.name, graph_attribute(a.name, a.value)) })
 }
 
 ///|
-fn import_element(n : XmlNode) -> Element {
+fn import_element(n : XmlNode, graph~ : Bool = false) -> Element {
   {
     name: n.element.name,
-    attributes: n.element.attributes.map(fn(a) { (a.name, a.value) }),
+    attributes: n.element.attributes.map(fn(a) {
+      (a.name, if graph { graph_attribute(a.name, a.value) } else { a.value })
+    }),
     text: n.text.to_string(),
-    children: n.children.map(import_element),
+    children: n.children.map(fn(child) { import_element(child, graph~) }),
   }
 }
 
@@ -492,6 +494,7 @@ fn validate_extensions(
       validate_cv_binding(d, ti, ai, entry)
     }
   }
+  check_vocabulary_sources(e.elements)
   for node in e.elements {
     check_reference(
       node.attributes,
@@ -504,7 +507,6 @@ fn validate_extensions(
     if node.name == "CONTROLLED_VOCABULARY" {
       let entries : Map[String, Bool] = Map([])
       let descriptions : Map[String, Bool] = Map([])
-      let mut entry_count = 0
       for child in node.children {
         check_reference(child.attributes, "EXT_REF", external)
         if child.name == "DESCRIPTION" {
@@ -520,7 +522,6 @@ fn validate_extensions(
             raise Invalid("duplicate vocabulary entry")
           }
           entries[entry] = true
-          entry_count += 1
           let seen : Map[String, Bool] = Map([])
           for value in child.children {
             check_reference(value.attributes, "LANG_REF", languages)
@@ -531,9 +532,6 @@ fn validate_extensions(
             seen[lang] = true
           }
         }
-      }
-      guard entry_count == 0 || attr(node.attributes, "EXT_REF") == None else {
-        raise Invalid("external vocabulary also has internal entries")
       }
     }
     if node.name == "REF_LINK_SET" {

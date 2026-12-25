@@ -13,12 +13,30 @@ pub extend EafFile with @debug.Debug::{to_repr}
 pub extend EafFile with Eq::{equal, not_equal}
 
 ///|
+/// Some schema readers reject surrounding whitespace on dateTime values.
+/// Normalize the typed root DATE, including on caller-built file models.
+fn canonical_root_date(root : Element) -> Element {
+  {
+    ..root,
+    attributes: root.attributes.map(fn(a) {
+      if a.0 == "DATE" {
+        (a.0, schema_token(a.1))
+      } else {
+        a
+      }
+    }),
+  }
+}
+
+///|
 /// Parse decoded XML, validate the full EAF 3.0 schema surface and references.
 pub fn parse_file(
   text : String,
   limits~ : Limits = default_limits(),
 ) -> EafFile raise EafError {
-  let file = EafFile::{ root: import_element(xml_tree(text, limits)), }
+  let file = EafFile::{
+    root: canonical_root_date(import_element(xml_tree(text, limits))),
+  }
   validate_file(file, limits~)
   file
 }
@@ -33,7 +51,7 @@ pub fn write_file(
   validate_file(file, limits~)
   let w = @xml.Writer::new()
   try {
-    write_element(w, file.root)
+    write_element(w, canonical_root_date(file.root))
     w.to_string()
   } catch {
     _ => raise Xml("file serialization")
@@ -217,6 +235,7 @@ fn index_vocabularies(
         raise Invalid("expected external CV_RESOURCE")
       }
     }
+    check_vocabulary_sources(source.root.children)
     // In a standalone ECV the schema's IDREF alone does not establish ID kind.
     if source.root.name == "CV_RESOURCE" {
       let declared = schema_key(source.root, ["LANGUAGE"], "LANG_ID")

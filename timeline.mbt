@@ -56,6 +56,48 @@ fn timing_from_index(
 }
 
 ///|
+/// TIME_ORDER imposes nondecreasing integer times; each aligned annotation
+/// additionally requires at least one millisecond from its start to its end.
+/// Compute the earliest feasible bounds in slot order, without filling slots
+/// or using these provisional values to decide structural equivalence.
+fn check_partial_timeline(d : Document) -> Unit raise EafError {
+  let starts : Map[String, Array[String]] = Map([])
+  for tier in d.tiers {
+    for a in tier.annotations {
+      if a is Aligned(_, lo, hi, _) {
+        match starts.get(hi) {
+          Some(ids) => ids.push(lo)
+          None => starts[hi] = [lo]
+        }
+      }
+    }
+  }
+  let bounds : Map[String, Int64] = Map([])
+  let mut earliest = 0L
+  for slot in d.times {
+    if starts.get(slot.id) is Some(ids) {
+      for lo in ids {
+        guard bounds.get(lo) is Some(start) else {
+          raise Invalid("nonpositive slot-order span")
+        }
+        if start + 1L > earliest {
+          earliest = start + 1L
+        }
+      }
+    }
+    if slot.milliseconds is Some(ms) {
+      guard ms >= earliest else {
+        raise Invalid("no feasible time before anchor " + slot.id)
+      }
+      earliest = ms
+    } else if earliest > 4294967295L {
+      raise Invalid("unaligned span exceeds TIME_VALUE range")
+    }
+    bounds[slot.id] = earliest
+  }
+}
+
+///|
 /// Coordinates for containment and subdivision checks, not inferred milliseconds.
 /// With missing values TIME_ORDER supplies ordering; known equal times coincide.
 fn structural_spans(
@@ -65,27 +107,32 @@ fn structural_spans(
   if !d.times.any(fn(s) { s.milliseconds == None }) {
     return resolved_spans(d, ix)
   }
+  check_partial_timeline(d)
   let coordinates : Map[String, Int64] = Map([])
+  // Equal anchors force every intervening slot to the same coordinate.
+  // Each intervening slot is visited at most once across all tied runs.
+  let mut last_known = -1
+  let mut last_ms = 0L
   let mut rank = 0L
-  let mut previous_time : Int64? = None
-  let mut previous_was_known = false
-  for s in d.times {
+  for i, s in d.times {
     if s.milliseconds is Some(ms) {
-      if previous_time is Some(prev) {
-        guard ms >= prev else {
-          raise Invalid("unordered anchors around unaligned slots")
+      if ms == last_ms {
+        for j = last_known + 1; j < i; j = j + 1 {
+          coordinates[d.times[j].id] = rank
         }
-        if ms == prev && previous_was_known {
-          rank -= 1
-        }
+      } else {
+        rank = i.to_int64()
       }
-      previous_time = Some(ms)
-      previous_was_known = true
+      last_ms = ms
+      last_known = i
+      coordinates[s.id] = rank
     } else {
-      previous_was_known = false
+      coordinates[s.id] = if last_ms == 4294967295L {
+        rank
+      } else {
+        i.to_int64()
+      }
     }
-    coordinates[s.id] = rank
-    rank += 1
   }
   let spans : Map[String, Span] = Map([])
   for ti in ix.order {

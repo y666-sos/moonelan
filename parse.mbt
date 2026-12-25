@@ -77,6 +77,10 @@ pub fn parse(
   ])
   structural(root)
   let version = required(root, "VERSION")
+  if version == "3.0" {
+    // Do not silently repair malformed source structure during graph import.
+    validate_file({ root: import_element(root), }, limits~)
+  }
   let format = attribute(root, "FORMAT").unwrap_or(version)
   guard format == version else {
     raise Unsupported("different FORMAT and VERSION")
@@ -137,7 +141,7 @@ pub fn parse(
               )
             }
             "LINKED_FILE_DESCRIPTOR" =>
-              extensions.header_elements.push(import_element(c))
+              extensions.header_elements.push(import_element(c, graph=true))
             _ => raise Unsupported("HEADER child")
           }
         }
@@ -216,7 +220,7 @@ pub fn parse(
         attrs_only(n, ["STEREOTYPE", "DESCRIPTION"])
         leaf(n)
         empty_content(n)
-        extensions.elements.push(import_element(n))
+        extensions.elements.push(import_element(n, graph=true))
       }
       "LICENSE"
       | "LOCALE"
@@ -224,7 +228,8 @@ pub fn parse(
       | "CONTROLLED_VOCABULARY"
       | "LEXICON_REF"
       | "REF_LINK_SET"
-      | "EXTERNAL_REF" => extensions.elements.push(import_element(n))
+      | "EXTERNAL_REF" =>
+        extensions.elements.push(import_element(n, graph=true))
       _ => raise Unsupported("EAF element \{n.element.name}")
     }
   }

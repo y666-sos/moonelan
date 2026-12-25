@@ -14,6 +14,48 @@ pub extend VocabularyChoice with @debug.Debug::{to_repr}
 pub extend VocabularyChoice with Eq::{equal, not_equal}
 
 ///|
+/// A resource can supply entry values, not fix a declaration. Resolve IDs
+/// in their own document; generic document URLs and ECV links may identify
+/// a vocabulary, whereas references to an individual entry may not.
+fn check_vocabulary_sources(elements : Array[Element]) -> Unit raise EafError {
+  let sources : Map[String, Bool] = Map([])
+  for e in elements {
+    if e.name == "EXTERNAL_REF" {
+      let id = schema_token(attr(e.attributes, "EXT_REF_ID").unwrap())
+      let kind = attr(e.attributes, "TYPE").unwrap()
+      sources[id] = kind == "ecv" || kind == "resource_url"
+    }
+  }
+  for cv in elements {
+    if cv.name != "CONTROLLED_VOCABULARY" {
+      continue
+    }
+    let id = attr(cv.attributes, "CV_ID").unwrap()
+    let ext = attr(cv.attributes, "EXT_REF")
+    if ext is Some(ref_id) {
+      guard sources.get(schema_token(ref_id)) == Some(true) else {
+        raise Invalid("CV_ID=\{id}: EXT_REF is not a vocabulary document")
+      }
+    }
+    for entry in cv.children {
+      if entry.name != "CV_ENTRY_ML" {
+        continue
+      }
+      guard ext == None else {
+        raise Invalid(
+          "CV_ID=\{id}: external vocabulary also has internal entries",
+        )
+      }
+      if attr(entry.attributes, "EXT_REF") is Some(ref_id) {
+        guard sources.contains(schema_token(ref_id)) else {
+          raise Invalid("CV_ID=\{id}: entry EXT_REF is not an EXTERNAL_REF")
+        }
+      }
+    }
+  }
+}
+
+///|
 fn tier_vocabulary(d : Document, tier : Tier) -> Element? {
   let attrs = object_attrs(d.extensions.type_attributes, tier.linguistic_type)
   let id = attr(attrs, "CONTROLLED_VOCABULARY_REF")
@@ -42,6 +84,50 @@ fn choices(cv : Element) -> Array[VocabularyChoice] {
     }
   }
   result
+}
+
+///|
+/// A graph has no loaded external resource. Keep bindings on unchanged text,
+/// but never attest a new free-text value against an unavailable entry.
+/// Internal vocabularies remain subject to strict validation instead.
+fn detach_changed_external_values(
+  before : Document,
+  after : Document,
+  ix : GraphIndex,
+  ti : Int32,
+) -> Document {
+  let tier = before.tiers[ti]
+  guard tier_vocabulary(before, tier) is Some(cv) &&
+    attr(cv.attributes, "EXT_REF") != None else {
+    return after
+  }
+  let changed : Map[String, Bool] = Map([])
+  for a in after.tiers[ti].annotations {
+    let id = annotation_id(a)
+    if ix.annotations.get(id) is Some((owner, ai)) &&
+      owner == ti &&
+      annotation_value(tier.annotations[ai]) != annotation_value(a) {
+      changed[id] = true
+    }
+  }
+  if changed.is_empty() {
+    return after
+  }
+  let metadata = []
+  for record in after.extensions.annotation_attributes {
+    if changed.contains(record.id) && attr(record.values, "CVE_REF") != None {
+      let values = record.values.filter(fn(p) { p.0 != "CVE_REF" })
+      if !values.is_empty() {
+        metadata.push({ ..record, values, })
+      }
+    } else {
+      metadata.push(record)
+    }
+  }
+  {
+    ..after,
+    extensions: { ..after.extensions, annotation_attributes: metadata, },
+  }
 }
 
 ///|

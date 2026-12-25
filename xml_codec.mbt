@@ -7,8 +7,44 @@ priv struct XmlNode {
 }
 
 ///|
+/// Compare XML IDs, references and typed scalars in their value space.
+/// In particular, do NOT trim string keys (tier, type, CV and entry IDs),
+/// labels, AUTHOR or annotation text.
+fn graph_attribute(key : String, value : String) -> String {
+  match key {
+    "DATE"
+    | "TIME_ALIGNABLE"
+    | "GRAPHIC_REFERENCES"
+    | "TIME_VALUE"
+    | "TIME_ORIGIN"
+    | "TIME_SLOT_ID"
+    | "ANNOTATION_ID"
+    | "LANGUAGE_CODE"
+    | "LANG_ID"
+    | "STEREOTYPE"
+    | "LEX_REF_ID"
+    | "EXT_REF_ID"
+    | "LINK_SET_ID"
+    | "REF_LINK_ID"
+    | "TIME_SLOT_REF1"
+    | "TIME_SLOT_REF2"
+    | "ANNOTATION_REF"
+    | "PREVIOUS_ANNOTATION"
+    | "LANG_REF"
+    | "DEFAULT_LOCALE"
+    | "CONSTRAINTS"
+    | "LEXICON_REF"
+    | "REF1"
+    | "REF2"
+    | "EXT_REF"
+    | "REFS" => schema_token(value)
+    _ => value
+  }
+}
+
+///|
 fn attribute(n : XmlNode, key : String) -> String? {
-  n.element.get(key)
+  n.element.get(key).map(fn(value) { graph_attribute(key, value) })
 }
 
 ///|

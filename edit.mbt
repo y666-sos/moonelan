@@ -96,6 +96,7 @@ pub fn set_value(
     Aligned(id, lo, hi, _) => Aligned(id, lo, hi, value)
     Reference(id, target, previous, _) => Reference(id, target, previous, value)
   }
+  let result = detach_changed_external_values(d, result, ix, ti)
   validate(result)
   result
 }

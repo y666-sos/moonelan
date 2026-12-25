@@ -2,7 +2,7 @@
 
 MoonELAN 是面向 ELAN EAF 语料的 MoonBit 文件处理与层级标注库。它提供两层公共接口：EAF 3.0 文件模型负责标准结构验证与信息保留，语义模型负责受约束的层级校验、引用安全编辑和数据集导出。调用者不必为了使用图编辑能力而把合法的未知时间、控制词表或帧时间从原始文件中删除。
 
-模块：`y666-sos/moonelan@0.3.3`。许可证：MIT。
+模块：`y666-sos/moonelan@0.3.4`。许可证：MIT。
 
 ## 用户与工作流
 
@@ -18,7 +18,7 @@ MoonELAN 是面向 ELAN EAF 语料的 MoonBit 文件处理与层级标注库。�
 固定验证工具链 `moon/moonrun 0.1.20261218`、`moonc` 和 `moonbitlang/core` 均为 `1.0.0-rc3+59b6157b9`（候选版）。依赖 `Milky2018/xml@0.6.1`。请在现有 MoonBit 模块的根目录执行：
 
 ```sh
-moon add y666-sos/moonelan@0.3.3
+moon add y666-sos/moonelan@0.3.4
 ```
 
 在包含调用代码 `main.mbt` 的包目录下创建或编辑 `moon.pkg`，添加：
@@ -59,7 +59,7 @@ fn main raise {
 - 时间槽使用 `Int64` 承载 `xsd:unsignedInt` 的 0～4294967295 范围；媒体与链接文件 TIME_ORIGIN 支持 -9223372036854775808～9223372036854775807。`TIME_VALUE` 缺失保持未对齐。不同 XML 校验器对 `+0`、`-0` 等写法的判定不一致；为便于交换，时间槽去除首尾 XML 空白后只接受十进制数字，不接受正负号。
 - 文件模型接受 milliseconds、PAL-frames、NTSC-frames，保留自定义 CONSTRAINT 及其描述；不对帧值冒充毫秒运算。合法零长区间和应用尚未完成的编辑状态不会仅因图策略被拒绝。
 - 保留内置多语言词表、语言/区域、许可证、媒体、属性、链接文件、词典、外部引用、SVG 标识和 EAF 3.0 交叉／分组引用链接。
-- 日期接受 XML Schema dateTime 的合法年份、精度、时区及日终表示；XML ID 支持 Unicode。格式版本入口明确为 EAF 3.0；EAF 2.8 的既有兼容路径不等于全模型符合性承诺。
+- 根元素的 `DATE` 在读取和写回时去掉首尾 XML 空白，避免部分第三方校验器拒读。日期接受 XML Schema dateTime 的合法年份、精度、时区及日终表示；XML ID 支持 Unicode。格式版本入口明确为 EAF 3.0；EAF 2.8 的既有兼容路径不等于全模型符合性承诺。
 - 文件接口按标准结构拒绝未知元素/属性、重复 ID、悬空引用和不合法值。另检查上游 schema 的引用链接键引用漏写 `@` 所对应的实际目标，避免接受悬空链接。
 
 | 任务 | 公共 API / 行为 |
@@ -74,7 +74,7 @@ fn main raise {
 
 `file_validate_vocabularies` 也核对交叉和分组链接：按链接集的 `CV_REF` 查找条目，语言优先使用链接自身的 `LANG_REF`，其次继承链接集。链接描述不必等于词条文本。内置词表不与同名外部资源竞争。校验失败时报告标注或链接编号、绑定和具体原因。
 
-全部修改返回经验证的新对象，不修改原输入。外部词表只有 EXT_REF 或含 DESCRIPTION 时均需实际资源；缺资源、条目不匹配或资源歧义时明确报错，不将“结构合法”包装成“词表内容已验证”。外部资源选择按 CV_ID 及条目/语言匹配，获取 URL、缓存和访问控制由调用者负责。
+全部修改返回经验证的新对象，不修改原输入。外部词表只有 EXT_REF 或含 DESCRIPTION 时均需实际资源；缺资源、条目不匹配或资源歧义时明确报错，不将“结构合法”包装成“词表内容已验证”。离线校验、查询、选值和图编辑要求词表的 `EXT_REF` 指向本文件中的 `EXTERNAL_REF` 文档链接（`ecv` 或通用 `resource_url`），不能指向单个条目标识，不能同时声明外部来源和内置条目。原始文件层仍可保留只符合结构规则的输入。外部资源选择按 CV_ID 及条目/语言匹配，获取 URL、缓存和访问控制由调用者负责。
 
 ## 语义图模型与数据集能力
 
@@ -92,6 +92,10 @@ fn main raise {
 | 插入/删除 | `add_tier`、`replace_annotations`、`insert_reference`、`remove_annotation`、`remove_tier` |
 | 提取与重采样 | `select_tiers`、`extract_roots`、`retime`、`resample` |
 | 数据集导出 | `corpus_records`、`corpus_rows`、`to_csv`、`to_json` |
+
+`parse` 导入 EAF 3.0 时先检查文件结构，再按属性类型规范化 ID、引用和布尔值的 XML 空白，不裁剪正文或字符串键。`set_value` 和 `replace_annotations` 修改外部词表标注正文时解除原 `CVE_REF`，保留语言和其他属性；正文未变则保留绑定。内置词表不接受与原绑定冲突的自由改字，请用 `set_controlled_value`；外部词表重选请用文件层的 `file_select_cv`。
+
+有未对齐槽时，图校验按 `TIME_ORDER` 要求时间非递减，每个对齐型标注至少占 1 毫秒。`retime` 和 `resample` 不得把两个首尾相连的正时长区间压到总长 1 毫秒；总长 2 毫秒可以，但不会自动填写中间槽。相等的已知锚点之间即使有未用槽也算同一边界。未确定相等的不同槽仍按槽序检查层级与连续性。
 
 `remove_annotation` 回收不再使用的时间槽，保留已声明的类型和属性，便于后续复用。显式调用 `compact`、删除整个层或提取子集时，未被使用的类型及其属性会一起清理。
 
@@ -140,7 +144,7 @@ CI 对 wasm-gc、wasm、js、native 分别执行严格检查、测试、构建�
 
 符合性矩阵从独立 Python 输入出发，以固定哈希上游 XSD 校验输入及输出，再调用公共 MoonBit 文件 API；覆盖全部 27 种元素及 98 项属性，包含合法边界与非法变体。另用 pympi-ling 1.70.2 读取三个文档核对关键字段；pympi 对 ID/提示属性有自身假设，不是通用符合性裁判。既有独立检查继续覆盖 40 文档 / 880 标注、16 组兼容组合 / 64 标注及一份外部工具生成输入，不以自写自读代替独立验证。
 
-0.3.3 的独立 XSD 对照包含 121 个合法、106 个非法案例，覆盖 URI、空元素内容和时间槽的边界。另有 4 个带符号时间槽案例按上述互换规则单独检查，所有后端都必须拒绝。历史方法见 [0.3.0 验证说明](docs/competition/conformance-0.3.0.md) 和 [0.2.0 兼容性验证](docs/competition/compatibility-0.2.0.md)。全部数据为原创合成样本，没有真实个人语料；没有组委会私有测试集，不声称通过官方复审。
+0.3.4 的独立 XSD 对照包含 121 个合法、106 个非法案例，覆盖 URI、空元素内容和时间槽的边界。另有 4 个带符号时间槽案例按上述互换规则单独检查，所有后端都必须拒绝。历史方法见 [0.3.0 验证说明](docs/competition/conformance-0.3.0.md) 和 [0.2.0 兼容性验证](docs/competition/compatibility-0.2.0.md)。全部数据为原创合成样本，没有真实个人语料；没有组委会私有测试集，不声称通过官方复审。
 
 ## 资源、安全与能力边界
 
@@ -150,6 +154,6 @@ CI 对 wasm-gc、wasm、js、native 分别执行严格检查、测试、构建�
 
 ## 来源、许可与 AI 使用
 
-原创实现使用 MIT。运行时依赖 Apache-2.0 的 Milky2018/xml；lxml 和 pympi-ling 仅用于独立测试，均不随包分发。0.3.3 以手写 MoonBit 逻辑检查 EAF 结构，不包含历史自动提取表、生成器或 XSD。独立测试将 XSD 下载到忽略缓存。未移植 ELAN 桌面程序或 pympi 实现。旧版派生材料的权利边界见来源说明。
+原创实现使用 MIT。运行时依赖 Apache-2.0 的 Milky2018/xml；lxml 和 pympi-ling 仅用于独立测试，均不随包分发。0.3.4 以手写 MoonBit 逻辑检查 EAF 结构，不包含历史自动提取表、生成器或 XSD。独立测试将 XSD 下载到忽略缓存。未移植 ELAN 桌面程序或 pympi 实现。旧版派生材料的权利边界见来源说明。
 
 AI 参与设计、实现、测试、调试和文档；提交者负责来源和结果审查。来源见 [PROVENANCE.md](PROVENANCE.md)，设计见 [docs/design.md](docs/design.md)，相邻方案见 [生态比较](docs/competition/duplicate-check.md)。
