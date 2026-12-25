@@ -97,9 +97,15 @@ pub fn validate(
   d : Document,
   limits~ : Limits = default_limits(),
 ) -> Unit raise EafError {
+  ignore(validated_graph(d, limits))
+}
+
+///|
+fn validated_graph(d : Document, limits : Limits) -> GraphIndex raise EafError {
   let ix = graph_index(d, limits)
   ignore(temporal_parents(d, ix, structural_spans(d, ix)))
   ignore(symbolic_groups(d, ix))
+  ix
 }
 
 ///|

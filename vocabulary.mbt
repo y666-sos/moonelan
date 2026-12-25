@@ -131,39 +131,46 @@ fn detach_changed_external_values(
 }
 
 ///|
+fn index_vocabulary(cv : Element) -> FileVocabulary {
+  let entries : Map[String, Element] = Map([])
+  for e in cv.children {
+    if e.name == "CV_ENTRY_ML" {
+      entries[attr(e.attributes, "CVE_ID").unwrap()] = e
+    }
+  }
+  {
+    entries,
+    external: entries.is_empty() && attr(cv.attributes, "EXT_REF") != None,
+  }
+}
+
+///|
+/// Reference links inherit their set's language, but their description is
+/// independent of the term. Annotations must also match the selected value.
 fn validate_cv_binding(
-  d : Document,
-  ti : Int32,
-  ai : Int32,
+  vocabularies : Map[String, FileVocabulary],
+  cv_id : String?,
+  owner : Array[(String, String)],
+  attrs : Array[(String, String)],
   entry : String,
+  text : String?,
 ) -> Unit raise EafError {
-  let tier = d.tiers[ti]
-  let annotation = tier.annotations[ai]
-  let cv = match tier_vocabulary(d, tier) {
-    Some(cv) => cv
-    None => raise Invalid("CVE_REF without tier vocabulary")
+  guard cv_id is Some(id) && vocabularies.get(id) is Some(cv) else {
+    raise Invalid("CVE_REF without vocabulary")
   }
   // External resources are retained; their contents cannot be verified offline.
-  if attr(cv.attributes, "EXT_REF") != None {
+  if cv.external {
     return
   }
-  let language = match
-    attr(
-      object_attrs(
-        d.extensions.annotation_attributes,
-        annotation_id(annotation),
-      ),
-      "LANG_REF",
-    ) {
-    Some(language) => Some(language)
-    None =>
-      attr(object_attrs(d.extensions.tier_attributes, tier.id), "LANG_REF")
+  guard cv.entries.get(entry) is Some(item) else {
+    raise Invalid("unknown vocabulary entry")
   }
-  guard choices(cv).any(fn(c) {
-    c.entry_id == entry &&
-    c.value == annotation_value(annotation) &&
-    (language == None || language == Some(c.language))
-  }) else {
+  let language = match attr(attrs, "LANG_REF") {
+    Some(lang) => Some(lang)
+    None => attr(owner, "LANG_REF")
+  }
+  let values = entry_values(item, language, "CV_ID=\{id} CVE_REF=\{entry}")
+  if text is Some(value) && !values.contains(value) {
     raise Invalid("vocabulary binding/value/language mismatch")
   }
 }

@@ -166,7 +166,12 @@ fn valid_id(id : String) -> Bool {
     return false
   }
   for c in id.to_array() {
-    if c < ' ' || c == '<' || c == '>' || c == '&' || c == '"' || c == '\'' {
+    if !xml_non_control(c) ||
+      c == '<' ||
+      c == '>' ||
+      c == '&' ||
+      c == '"' ||
+      c == '\'' {
       return false
     }
   }

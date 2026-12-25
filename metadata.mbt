@@ -37,15 +37,17 @@ fn validate_xml_id(id : String) -> Unit raise EafError {
 }
 
 ///|
+fn xml_non_control(c : Char) -> Bool {
+  let n = c.to_int()
+  (n >= 32 && n <= 0xD7FF) ||
+  (n >= 0xE000 && n <= 0xFFFD) ||
+  (n >= 0x10000 && n <= 0x10FFFF)
+}
+
+///|
 fn xml_text(value : String) -> Unit raise EafError {
   for c in value.to_array() {
-    let n = c.to_int()
-    guard n == 9 ||
-      n == 10 ||
-      n == 13 ||
-      (n >= 32 && n <= 0xD7FF) ||
-      (n >= 0xE000 && n <= 0xFFFD) ||
-      (n >= 0x10000 && n <= 0x10FFFF) else {
+    guard c == '\t' || c == '\n' || c == '\r' || xml_non_control(c) else {
       raise Invalid("XML 1.0 forbidden character")
     }
   }

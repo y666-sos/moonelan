@@ -12,7 +12,7 @@ Removal walks the annotation parent relation (temporal containment plus symbolic
 
 Corpus rows use topological tiers and sorted parent groups. Within a symbolic group, linked order takes precedence over XML storage order. Paths run from independent utterance to leaf; times remain inherited from the nearest aligned annotation. CSV and JSON are views of this common row model.
 
-The EAF reader is strict about recognized semantics, but is not an XSD validator. It tolerates noncanonical root child order and ignores XML comments/processing instructions; output is canonical in EAF schema order. The graph path normalizes namespace hints and formatting; supplied standard constraint descriptions are retained. The new file endpoint preserves schema hints and standard metadata independently of graph policy. See the Chinese README for the exact unsupported subset, budgets and platform requirements.
+The EAF reader is strict about recognized semantics, but is not an XSD validator. The legacy 2.8 graph reader tolerates noncanonical root child order. EAF 3.0 checks the root sequence before graph projection. Both ignore XML comments/processing instructions; output is canonical in EAF schema order. The graph path normalizes namespace hints and formatting; supplied standard constraint descriptions are retained. The new file endpoint preserves schema hints and standard metadata independently of graph policy. See the Chinese README for the exact unsupported subset, budgets and platform requirements.
 
 Worst cases: tier ordering O(T²), temporal containment O(A_child × A_parent), resolution O(A), symbolic validation O(A), sibling sorting O(A log A). Whole-document transactional copies favor correctness and modest corpus editing over incremental large-file workloads. There is no benchmark or throughput claim in this release.
 
@@ -37,7 +37,7 @@ The independent XSD matrix checks all 27 element declarations and 98 attributes,
 
 ## Editing and validation invariants
 
-A type owns its metadata until the type itself is removed, even if no tier currently uses it. `remove_annotation` drops unused time slots but keeps all declared types for reuse. Explicit `compact`, tier removal and extraction prune unused types and their attributes together. A media URL is not a unique key: if any occurrence carries metadata the corresponding group contains one row per occurrence, including empty rows. The writer retains constraints and adds any missing standard declarations needed by edited types.
+A type owns its metadata until the type itself is removed, even if no tier currently uses it. `remove_annotation` drops unused time slots but keeps all declared types for reuse. Explicit `compact`, tier removal and extraction prune unused types and their attributes together. A media URL is not a unique key: if any occurrence carries metadata the corresponding group contains one row per occurrence, including empty rows. The writer retains constraints and adds any missing standard declarations needed by edited types. When no constraints were supplied, optional defaults never take an ID already in use.
 
 Time slots use unsigned decimal digits after XML whitespace collapse; media and linked-file offsets remain signed. Empty types reject all character content, unlike containers and simple text. URI checks operate on references, not network locations. `annotations_between` resolves only the selected tier and its anchors.
 

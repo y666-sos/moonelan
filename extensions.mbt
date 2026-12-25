@@ -62,11 +62,37 @@ pub fn empty_extensions() -> Extensions {
 
 ///|
 fn element_copy(e : Element) -> Element {
-  {
-    ..e,
-    attributes: e.attributes.copy(),
-    children: e.children.map(element_copy),
+  // snapshot is also public on drafts, before any schema or depth checks.
+  let result = { ..e, attributes: e.attributes.copy(), children: [], }
+  let stack : Array[(Element, Element, Int32)] = [(e, result, 0)]
+  while stack.pop() is Some((source, dest, i)) {
+    if i >= source.children.length() {
+      continue
+    }
+    stack.push((source, dest, i + 1))
+    let child = source.children[i]
+    let next = { ..child, attributes: child.attributes.copy(), children: [], }
+    if child.children.is_empty() {
+      dest.children.push(next)
+      continue
+    }
+    // Manually constructed drafts can contain a back edge. Preserve it
+    // within the copy, without ever sharing a mutable array with the source.
+    let mut ancestor : Array[Element]? = None
+    for frame in stack {
+      if physical_equal(frame.0.children, child.children) {
+        ancestor = Some(frame.1.children)
+        break
+      }
+    }
+    if ancestor is Some(children) {
+      dest.children.push({ ..next, children, })
+    } else {
+      dest.children.push(next)
+      stack.push((child, next, 0))
+    }
   }
+  result
 }
 
 ///|
@@ -380,6 +406,7 @@ fn validate_extensions(
   let external : Map[String, Bool] = Map([])
   let lexicons : Map[String, Bool] = Map([])
   let vocabularies : Map[String, Bool] = Map([])
+  let bindings : Map[String, FileVocabulary] = Map([])
   let link_targets : Map[String, Bool] = Map([])
   let tiers : Map[String, Bool] = Map([])
   let types : Map[String, Bool] = Map([])
@@ -428,6 +455,7 @@ fn validate_extensions(
           raise Invalid("duplicate or empty vocabulary ID")
         }
         vocabularies[id] = true
+        bindings[id] = index_vocabulary(node)
         continue
       }
       _ => continue
@@ -491,7 +519,16 @@ fn validate_extensions(
       }
     }
     if attr(x.values, "CVE_REF") is Some(entry) {
-      validate_cv_binding(d, ti, ai, entry)
+      let tier = d.tiers[ti]
+      let kind = object_attrs(e.type_attributes, tier.linguistic_type)
+      validate_cv_binding(
+        bindings,
+        attr(kind, "CONTROLLED_VOCABULARY_REF"),
+        object_attrs(e.tier_attributes, tier.id),
+        x.values,
+        entry,
+        Some(annotation_value(tier.annotations[ai])),
+      )
     }
   }
   check_vocabulary_sources(e.elements)
@@ -538,6 +575,16 @@ fn validate_extensions(
       for link in node.children {
         check_reference(link.attributes, "EXT_REF", external, many=true)
         check_reference(link.attributes, "LANG_REF", languages)
+        if attr(link.attributes, "CVE_REF") is Some(entry) {
+          validate_cv_binding(
+            bindings,
+            attr(node.attributes, "CV_REF"),
+            node.attributes,
+            link.attributes,
+            entry,
+            None,
+          )
+        }
         check_reference(link.attributes, "REF1", link_targets)
         check_reference(link.attributes, "REF2", link_targets)
         check_reference(link.attributes, "REFS", link_targets, many=true)

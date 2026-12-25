@@ -254,16 +254,7 @@ fn index_vocabularies(
     }
     for cv in schema_select(source.root, ["CONTROLLED_VOCABULARY"]) {
       let id = attr(cv.attributes, "CV_ID").unwrap()
-      let entries : Map[String, Element] = Map([])
-      for e in cv.children {
-        if e.name == "CV_ENTRY_ML" {
-          entries[attr(e.attributes, "CVE_ID").unwrap()] = e
-        }
-      }
-      let vocabulary = FileVocabulary::{
-        entries,
-        external: entries.is_empty() && attr(cv.attributes, "EXT_REF") != None,
-      }
+      let vocabulary = index_vocabulary(cv)
       if i == 0 {
         guard !primary.contains(id) else {
           raise Invalid("ambiguous vocabulary \{id}")

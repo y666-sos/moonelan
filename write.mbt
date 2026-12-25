@@ -2,14 +2,17 @@
 /// Serialize the supported EAF subset using the ecosystem XML writer.
 /// Tier storage order and annotation values are preserved exactly.
 pub fn write(d : Document) -> String raise EafError {
-  validate(d)
-  write_xml(d) catch {
+  let ix = validated_graph(d, default_limits())
+  write_xml(d, ix.xml_ids) catch {
     _ => raise Xml("cannot serialize invalid XML content")
   }
 }
 
 ///|
-fn write_xml(d : Document) -> String raise @xml.WriterError {
+fn write_xml(
+  d : Document,
+  xml_ids : Map[String, Bool],
+) -> String raise @xml.WriterError {
   let w = @xml.Writer::new()
   w.start_element("ANNOTATION_DOCUMENT", [
     ("AUTHOR", d.author),
@@ -158,7 +161,7 @@ fn write_xml(d : Document) -> String raise @xml.WriterError {
   for
     c in [TimeSubdivision, IncludedIn, SymbolicAssociation, SymbolicSubdivision] {
     let name = constraint_name(c)
-    if declared.is_empty() ||
+    if (declared.is_empty() && !xml_ids.contains(name)) ||
       (
         d.types.any(fn(t) { t.constraint == c }) &&
         !declared.any(fn(e) { attr(e.attributes, "STEREOTYPE") == Some(name) })

@@ -5,6 +5,7 @@ priv struct GraphIndex {
   times : Map[String, Int64?]
   annotations : Map[String, (Int32, Int32)]
   order : Array[Int32]
+  xml_ids : Map[String, Bool]
 }
 
 ///|
@@ -27,9 +28,17 @@ fn graph_index(d : Document, limits : Limits) -> GraphIndex raise EafError {
   }
   validate_metadata(d)
   let xml_ids : Map[String, Bool] = Map([])
-  for
-    c in [TimeSubdivision, IncludedIn, SymbolicAssociation, SymbolicSubdivision] {
-    xml_ids[constraint_name(c)] = true
+  // Only actual declarations and declarations required by a type own IDs.
+  // Optional writer defaults must not displace a real time, annotation or link.
+  for t in d.types {
+    if t.constraint != Independent {
+      xml_ids[constraint_name(t.constraint)] = true
+    }
+  }
+  for e in d.extensions.elements {
+    if e.name == "CONSTRAINT" && attr(e.attributes, "STEREOTYPE") is Some(id) {
+      xml_ids[id] = true
+    }
   }
   let tiers : Map[String, Int32] = Map([])
   let types : Map[String, Constraint] = Map([])
@@ -160,7 +169,7 @@ fn graph_index(d : Document, limits : Limits) -> GraphIndex raise EafError {
       raise Invalid("cyclic tier hierarchy")
     }
   }
-  let ix = GraphIndex::{ tiers, types, times, annotations, order, }
+  let ix = GraphIndex::{ tiers, types, times, annotations, order, xml_ids, }
   validate_extensions(d, ix, xml_ids, limits)
   ix
 }

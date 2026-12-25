@@ -22,7 +22,7 @@ fn schema_shape(
     if name.has_prefix("xmlns:") {
       let prefix = name[6:].to_owned()
       validate_xml_id(prefix)
-      guard !value.is_empty() &&
+      guard namespace_uri(value) &&
         prefix != "xmlns" &&
         value != "http://www.w3.org/2000/xmlns/" &&
         (prefix == "xml") == (value == "http://www.w3.org/XML/1998/namespace") else {

@@ -121,3 +121,21 @@ fn authority_end(s : Array[Char], start : Int32) -> Int32 {
   guard i == n || s[i] == '/' || s[i] == '?' || s[i] == '#' else { return -1 }
   i
 }
+
+///|
+/// Unlike xs:anyURI filenames, XML namespace names are literal URI references:
+/// no whitespace folding or implicit escaping before namespace resolution.
+fn namespace_uri(value : String) -> Bool {
+  let chars = value.to_array()
+  guard !chars.is_empty() else { return false }
+  for c in chars {
+    if c < '!' || c > '~' {
+      return false
+    }
+    match c {
+      '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}' => return false
+      _ => ()
+    }
+  }
+  uri_reference(chars)
+}

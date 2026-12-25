@@ -86,29 +86,42 @@ fn prune_extension_owners(d : Document) -> Document {
       }
     }
   }
-  let mut changed = true
-  while changed {
-    changed = false
-    for node in e.elements {
-      if node.name != "REF_LINK_SET" {
-        continue
+  // Index reverse dependencies once. A missing target invalidates a link,
+  // then every link that depends on it, even across sets and through cycles.
+  let dependents : Map[String, Array[String]] = Map([])
+  let removed : Array[String] = []
+  for node in e.elements {
+    if node.name != "REF_LINK_SET" {
+      continue
+    }
+    for link in node.children {
+      let id = attr(link.attributes, "REF_LINK_ID").unwrap()
+      let targets = if link.name == "CROSS_REF_LINK" {
+        [
+          attr(link.attributes, "REF1").unwrap(),
+          attr(link.attributes, "REF2").unwrap(),
+        ]
+      } else {
+        id_words(attr(link.attributes, "REFS").unwrap())
       }
-      for link in node.children {
-        let id = attr(link.attributes, "REF_LINK_ID").unwrap()
-        if !live.contains(id) {
-          continue
+      for target in targets {
+        if !live.contains(target) {
+          removed.push(id)
+          break
         }
-        let targets = if link.name == "CROSS_REF_LINK" {
-          [
-            attr(link.attributes, "REF1").unwrap(),
-            attr(link.attributes, "REF2").unwrap(),
-          ]
-        } else {
-          id_words(attr(link.attributes, "REFS").unwrap())
+        match dependents.get(target) {
+          Some(xs) => xs.push(id)
+          None => dependents[target] = [id]
         }
-        if targets.any(fn(target) { !live.contains(target) }) {
-          live.remove(id)
-          changed = true
+      }
+    }
+  }
+  while removed.pop() is Some(id) {
+    if live.contains(id) {
+      live.remove(id)
+      if dependents.get(id) is Some(xs) {
+        for next in xs {
+          removed.push(next)
         }
       }
     }

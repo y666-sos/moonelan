@@ -84,6 +84,11 @@ fn xml_tree(text : String, limits : Limits) -> XmlNode raise EafError {
         guard !e.name.contains(":") else {
           raise Unsupported("namespaced EAF elements")
         }
+        // A larger tier budget must not expose the recursive projection to
+        // arbitrary XML nesting. Both supported EAF schemas are much shallower.
+        guard stack.length() < limits.depth && stack.length() < 32 else {
+          raise Budget("XML nesting too deep")
+        }
         let n = XmlNode::{ element: e, children: [], text: StringBuilder(), }
         if stack.is_empty() {
           roots.push(n)
@@ -92,10 +97,6 @@ fn xml_tree(text : String, limits : Limits) -> XmlNode raise EafError {
         }
         if ev.kind is @xml.Start(_) {
           stack.push(n)
-        }
-        guard stack.length() + (if ev.kind is @xml.Empty(_) { 1 } else { 0 }) <=
-          limits.depth else {
-          raise Budget("XML nesting too deep")
         }
       }
       @xml.End(_) => ignore(stack.pop())
