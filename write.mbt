@@ -31,7 +31,17 @@ fn write_xml(d : Document) -> String raise @xml.WriterError {
     "HEADER",
     [("TIME_UNITS", "milliseconds")] + d.extensions.header_attributes,
   )
+  let groups = media_groups(d.extensions)
+  let positions : Map[String, Int32] = Map([])
   for m in d.media {
+    let extra = match groups.get(m.url) {
+      None => []
+      Some(group) => {
+        let index = positions.get(m.url).unwrap_or(0)
+        positions[m.url] = index + 1
+        group[index].values
+      }
+    }
     w.empty_element(
       "MEDIA_DESCRIPTOR",
       [
@@ -40,7 +50,7 @@ fn write_xml(d : Document) -> String raise @xml.WriterError {
         ("MIME_TYPE", m.mime_type),
         ("TIME_ORIGIN", m.time_origin.to_string()),
       ] +
-      object_attrs(d.extensions.media_attributes, m.url),
+      extra,
     )
   }
   for e in d.extensions.header_elements {
@@ -142,22 +152,21 @@ fn write_xml(d : Document) -> String raise @xml.WriterError {
     }
   }
   let declared = d.extensions.elements.filter(fn(e) { e.name == "CONSTRAINT" })
-  if declared.is_empty() {
-    for
-      c in [
-        TimeSubdivision,
-        IncludedIn,
-        SymbolicAssociation,
-        SymbolicSubdivision,
-      ] {
+  for e in declared {
+    write_element(w, e)
+  }
+  for
+    c in [TimeSubdivision, IncludedIn, SymbolicAssociation, SymbolicSubdivision] {
+    let name = constraint_name(c)
+    if declared.is_empty() ||
+      (
+        d.types.any(fn(t) { t.constraint == c }) &&
+        !declared.any(fn(e) { attr(e.attributes, "STEREOTYPE") == Some(name) })
+      ) {
       w.empty_element("CONSTRAINT", [
-        ("STEREOTYPE", constraint_name(c)),
-        ("DESCRIPTION", constraint_name(c)),
+        ("STEREOTYPE", name),
+        ("DESCRIPTION", name),
       ])
-    }
-  } else {
-    for e in declared {
-      write_element(w, e)
     }
   }
   for

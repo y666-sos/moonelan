@@ -174,8 +174,8 @@ fn check_content(node : Element) -> Unit raise EafError {
       ])
     }
     _ => {
-      guard children.is_empty() else {
-        raise Invalid("unexpected child of \{node.name}")
+      guard children.is_empty() && node.text.is_empty() else {
+        raise Invalid("content in empty element \{node.name}")
       }
     }
   }

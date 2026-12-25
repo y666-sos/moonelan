@@ -2,7 +2,7 @@
 
 MoonELAN 是面向 ELAN EAF 语料的 MoonBit 文件处理与层级标注库。它提供两层公共接口：EAF 3.0 文件模型负责标准结构验证与信息保留，语义模型负责受约束的层级校验、引用安全编辑和数据集导出。调用者不必为了使用图编辑能力而把合法的未知时间、控制词表或帧时间从原始文件中删除。
 
-模块：`y666-sos/moonelan@0.3.2`。许可证：MIT。
+模块：`y666-sos/moonelan@0.3.3`。许可证：MIT。
 
 ## 用户与工作流
 
@@ -15,10 +15,10 @@ MoonELAN 是面向 ELAN EAF 语料的 MoonBit 文件处理与层级标注库。�
 
 ## 安装与快速开始
 
-固定验证工具链 `moon/moonrun 0.1.20261207`、`moonc` 和 `moonbitlang/core` 均为 `1.0.0-rc2+ca74ebe6d`（候选版）。依赖 `Milky2018/xml@0.6.1`。请在现有 MoonBit 模块的根目录执行：
+固定验证工具链 `moon/moonrun 0.1.20261218`、`moonc` 和 `moonbitlang/core` 均为 `1.0.0-rc3+59b6157b9`（候选版）。依赖 `Milky2018/xml@0.6.1`。请在现有 MoonBit 模块的根目录执行：
 
 ```sh
-moon add y666-sos/moonelan@0.3.2
+moon add y666-sos/moonelan@0.3.3
 ```
 
 在包含调用代码 `main.mbt` 的包目录下创建或编辑 `moon.pkg`，添加：
@@ -72,6 +72,8 @@ fn main raise {
 | 进入图模型 | `file_document`，显式报出不支持的编辑策略 |
 | 图模型转文件 | `document_file`，不再混淆文件符合性与图约束 |
 
+`file_validate_vocabularies` 也核对交叉和分组链接：按链接集的 `CV_REF` 查找条目，语言优先使用链接自身的 `LANG_REF`，其次继承链接集。链接描述不必等于词条文本。内置词表不与同名外部资源竞争。校验失败时报告标注或链接编号、绑定和具体原因。
+
 全部修改返回经验证的新对象，不修改原输入。外部词表只有 EXT_REF 或含 DESCRIPTION 时均需实际资源；缺资源、条目不匹配或资源歧义时明确报错，不将“结构合法”包装成“词表内容已验证”。外部资源选择按 CV_ID 及条目/语言匹配，获取 URL、缓存和访问控制由调用者负责。
 
 ## 语义图模型与数据集能力
@@ -82,6 +84,7 @@ fn main raise {
 | --- | --- |
 | 图导入/写出 | `parse`、`write`，EAF 2.8/3.0 既有语义路径 |
 | 结构与时间校验 | `validate_structure`、`validate_temporal`、`validate` |
+| 区间查询 | `annotations_between` 采用左闭右开区间；只要求被查询层及其引用锚点的时间完整，其他层可未对齐。 |
 | 未知时间 | `annotation_timing` 返回可选边界；`retime` 完成或撤销对齐 |
 | 内置词表 | `vocabulary_choices`、`set_controlled_value` |
 | 引用和祖先 | `resolve`、`reference_path`、`parent_annotation`、`tier_ancestors` |
@@ -89,6 +92,10 @@ fn main raise {
 | 插入/删除 | `add_tier`、`replace_annotations`、`insert_reference`、`remove_annotation`、`remove_tier` |
 | 提取与重采样 | `select_tiers`、`extract_roots`、`retime`、`resample` |
 | 数据集导出 | `corpus_records`、`corpus_rows`、`to_csv`、`to_json` |
+
+`remove_annotation` 回收不再使用的时间槽，保留已声明的类型和属性，便于后续复用。显式调用 `compact`、删除整个层或提取子集时，未被使用的类型及其属性会一起清理。
+
+同一媒体 URL 可出现多次。若某个 URL 有 `EXTRACTED_FROM`，`extensions.media_attributes` 按该 URL 的出现顺序逐条保存，无来源的对应位置用空属性列表占位。手工构造时缺少占位会被拒绝，避免把来源写到错误的媒体上。
 
 引用标注须指向直接父层，跨层继承时间；符号细分按前驱链排序。语义校验检查父层 DAG、时间包含/细分、符号关联与链归属。这些是编辑器策略，不应当用于否定其他合法 EAF 3.0 文件。
 
@@ -133,7 +140,7 @@ CI 对 wasm-gc、wasm、js、native 分别执行严格检查、测试、构建�
 
 符合性矩阵从独立 Python 输入出发，以固定哈希上游 XSD 校验输入及输出，再调用公共 MoonBit 文件 API；覆盖全部 27 种元素及 98 项属性，包含合法边界与非法变体。另用 pympi-ling 1.70.2 读取三个文档核对关键字段；pympi 对 ID/提示属性有自身假设，不是通用符合性裁判。既有独立检查继续覆盖 40 文档 / 880 标注、16 组兼容组合 / 64 标注及一份外部工具生成输入，不以自写自读代替独立验证。
 
-0.3.2 的矩阵包含 114 个合法、85 个非法案例，新增声明类型、编码、链接次序和基数变体。历史方法见 [0.3.0 验证说明](docs/competition/conformance-0.3.0.md) 和 [0.2.0 兼容性验证](docs/competition/compatibility-0.2.0.md)。全部数据为原创合成样本，没有真实个人语料；没有组委会私有测试集，不声称通过官方复审。
+0.3.3 的独立 XSD 对照包含 121 个合法、110 个非法案例，覆盖 URI、空元素内容和无符号时间槽的边界。历史方法见 [0.3.0 验证说明](docs/competition/conformance-0.3.0.md) 和 [0.2.0 兼容性验证](docs/competition/compatibility-0.2.0.md)。全部数据为原创合成样本，没有真实个人语料；没有组委会私有测试集，不声称通过官方复审。
 
 ## 资源、安全与能力边界
 
@@ -143,6 +150,6 @@ CI 对 wasm-gc、wasm、js、native 分别执行严格检查、测试、构建�
 
 ## 来源、许可与 AI 使用
 
-原创实现使用 MIT。运行时依赖 Apache-2.0 的 Milky2018/xml；lxml 和 pympi-ling 仅用于独立测试，均不随包分发。0.3.2 以手写 MoonBit 逻辑检查 EAF 结构，不包含历史自动提取表、生成器或 XSD。独立测试将 XSD 下载到忽略缓存。未移植 ELAN 桌面程序或 pympi 实现。旧版派生材料的权利边界见来源说明。
+原创实现使用 MIT。运行时依赖 Apache-2.0 的 Milky2018/xml；lxml 和 pympi-ling 仅用于独立测试，均不随包分发。0.3.3 以手写 MoonBit 逻辑检查 EAF 结构，不包含历史自动提取表、生成器或 XSD。独立测试将 XSD 下载到忽略缓存。未移植 ELAN 桌面程序或 pympi 实现。旧版派生材料的权利边界见来源说明。
 
 AI 参与设计、实现、测试、调试和文档；提交者负责来源和结果审查。来源见 [PROVENANCE.md](PROVENANCE.md)，设计见 [docs/design.md](docs/design.md)，相邻方案见 [生态比较](docs/competition/duplicate-check.md)。

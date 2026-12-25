@@ -96,6 +96,7 @@ fn schema_shape(
     guard required.contains(name) || optional.contains(name) else {
       raise Invalid("attribute outside EAF 3.0: \{name}")
     }
+    check_uri_attribute(name, value)
     let token = schema_token(value)
     match name {
       "TIME_ALIGNABLE" | "GRAPHIC_REFERENCES" => ignore(parse_boolean(token))

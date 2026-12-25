@@ -38,6 +38,15 @@ fn resolved_spans(
 /// Resolve arbitrarily many symbolic levels without recursion.
 pub fn resolve(d : Document, id : String) -> Span raise EafError {
   let ix = graph_index(d, default_limits())
+  exact_span(d, ix, id)
+}
+
+///|
+fn exact_span(
+  d : Document,
+  ix : GraphIndex,
+  id : String,
+) -> Span raise EafError {
   let timing = timing_from_index(d, ix, id)
   match (timing.start_ms, timing.end_ms) {
     (Some(start), Some(end)) => { start, end, }
@@ -84,11 +93,15 @@ pub fn annotations_between(
     Some(i) => i
     None => raise Invalid("unknown tier")
   }
-  let spans = resolved_spans(d, ix)
-  d.tiers[i].annotations.filter(fn(a) {
-    let s = spans.get(annotation_id(a)).unwrap()
-    s.start < end && start < s.end
-  })
+  // A draft on another tier must not block this tier's exact query.
+  let result = []
+  for a in d.tiers[i].annotations {
+    let s = exact_span(d, ix, annotation_id(a))
+    if s.start < end && start < s.end {
+      result.push(a)
+    }
+  }
+  result
 }
 
 ///|

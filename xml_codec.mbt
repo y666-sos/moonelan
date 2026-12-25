@@ -98,8 +98,15 @@ fn attrs_only(n : XmlNode, allowed : Array[String]) -> Unit raise EafError {
 
 ///|
 fn structural(n : XmlNode) -> Unit raise EafError {
-  guard n.text.to_string().trim().is_empty() else {
+  guard xml_space(n.text.to_string()) else {
     raise Invalid("text outside ANNOTATION_VALUE or PROPERTY")
+  }
+}
+
+///|
+fn empty_content(n : XmlNode) -> Unit raise EafError {
+  guard n.text.to_string().is_empty() else {
+    raise Invalid("text in empty element")
   }
 }
 
@@ -112,9 +119,17 @@ fn leaf(n : XmlNode) -> Unit raise EafError {
 
 ///|
 fn parse_milliseconds(s : String) -> Int64 raise EafError {
-  let value = parse_signed_milliseconds(s)
-  guard value >= 0L && value <= 4294967295L else {
-    raise Invalid("TIME_VALUE outside xsd:unsignedInt")
+  // TIME_VALUE is unsigned. In particular, -0 must not become a valid slot
+  // by passing through the signed TIME_ORIGIN parser first.
+  let digits = schema_token(s).to_array()
+  guard !digits.is_empty() else { raise Invalid("empty TIME_VALUE") }
+  let mut value = 0L
+  for digit in digits {
+    guard digit.is_ascii_digit() else { raise Invalid("nondecimal TIME_VALUE") }
+    value = value * 10L + (digit.to_int() - 48).to_int64()
+    guard value <= 4294967295L else {
+      raise Invalid("TIME_VALUE outside xsd:unsignedInt")
+    }
   }
   value
 }

@@ -164,6 +164,8 @@ fn validate_metadata(d : Document) -> Unit raise EafError {
     guard !m.url.is_empty() && !m.mime_type.is_empty() else {
       raise Invalid("invalid media descriptor")
     }
+    check_uri_attribute("MEDIA_URL", m.url)
+    check_uri_attribute("RELATIVE_MEDIA_URL", m.relative_url)
     xml_text(m.url)
     xml_text(m.relative_url)
     xml_text(m.mime_type)

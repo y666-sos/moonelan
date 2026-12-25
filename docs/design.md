@@ -27,10 +27,18 @@ Structured standard metadata lives in `Extensions`: schema-shaped elements, and 
 
 ## EAF 3.0 file endpoint (0.3.0)
 
-`EafFile` is a separate structured format model. In 0.3.2 `grammar.mbt` checks allowable fields and walks child sequences in order. `schema.mbt` checks value domains, namespace bindings, ID/IDREF and EAF keys. The only schema reader is in the independent Python tests. `parse_file` and `write_file` preserve standard semantic content, including frame units, custom constraint descriptions, metadata and CV resources. File validity is separate from graph editing policy: `file_document` explicitly rejects unsupported policy projections rather than silently interpreting frame values as milliseconds.
+`EafFile` is a separate structured format model. Since 0.3.2 `grammar.mbt` checks allowable fields and walks child sequences in order. `schema.mbt` checks value domains, namespace bindings, ID/IDREF and EAF keys. The only schema reader is in the independent Python tests. `parse_file` and `write_file` preserve standard semantic content, including frame units, custom constraint descriptions, metadata and CV resources. File validity is separate from graph editing policy: `file_document` explicitly rejects unsupported policy projections rather than silently interpreting frame values as milliseconds.
 
 Time slots, spans and offsets now use Int64; TIME_VALUE remains restricted to the schema's unsignedInt range, while media/link origins use the full signed long range. Signed decimal parsing checks the negative accumulator before arithmetic; resampling checks the final standard range and positive-offset overflow. No boundary is interpolated.
 
 External CV content is caller-supplied EafFile rooted at CV_RESOURCE. A vocabulary with only DESCRIPTION and EXT_REF still requires content resolution. Selection changes text, CVE_REF and LANG_REF transactionally; free text editing removes stale CVE_REF. Missing or ambiguous resources never count as verified. Files with valid grammar but policy-incompatible graphs remain usable through file APIs.
 
 The independent XSD matrix checks all 27 element declarations and 98 attributes, valid and invalid mutations, semantic roundtrips, edit operations and a supplied-resource workflow. This is bounded format conformance evidence, not proof that every ELAN business feature or every possible document is accepted. DTD, vendor extensions, arbitrary xsi derived types and resource-budget excess are explicitly excluded.
+
+## Editing and validation invariants
+
+A type owns its metadata until the type itself is removed, even if no tier currently uses it. `remove_annotation` drops unused time slots but keeps all declared types for reuse. Explicit `compact`, tier removal and extraction prune unused types and their attributes together. A media URL is not a unique key: if any occurrence carries metadata the corresponding group contains one row per occurrence, including empty rows. The writer retains constraints and adds any missing standard declarations needed by edited types.
+
+Time slots use unsigned decimal digits after XML whitespace collapse; media and linked-file offsets remain signed. Empty types reject all character content, unlike containers and simple text. URI checks operate on references, not network locations. `annotations_between` resolves only the selected tier and its anchors.
+
+Vocabulary validation indexes declared and supplied CVs separately. Only external placeholders need an unambiguous supplied source. `CVE_REF` on a reference link uses its set's `CV_REF` and the link/set language, but the description is free text. An annotation's value must match the selected entry. Errors name the binding without copying annotation text.

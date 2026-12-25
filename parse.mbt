@@ -83,6 +83,8 @@ pub fn parse(
   }
   let extensions = empty_extensions()
   let media : Array[Media] = []
+  let media_sources : Map[String, Bool] = Map([])
+  let media_attrs : Array[ObjectAttributes] = []
   let properties : Array[(String, String)] = []
   let times : Array[TimeSlot] = []
   let types : Array[LinguisticType] = []
@@ -112,16 +114,15 @@ pub fn parse(
               attrs_only(c, [
                 "MEDIA_URL", "RELATIVE_MEDIA_URL", "MIME_TYPE", "TIME_ORIGIN", "EXTRACTED_FROM",
               ])
-              structural(c)
+              empty_content(c)
               let extra = extra_attrs(c, ["EXTRACTED_FROM"])
+              let url = required(c, "MEDIA_URL")
               if !extra.is_empty() {
-                extensions.media_attributes.push({
-                  id: required(c, "MEDIA_URL"),
-                  values: extra,
-                })
+                media_sources[url] = true
               }
+              media_attrs.push({ id: url, values: extra, })
               media.push({
-                url: required(c, "MEDIA_URL"),
+                url,
                 relative_url: attribute(c, "RELATIVE_MEDIA_URL").unwrap_or(""),
                 mime_type: required(c, "MIME_TYPE"),
                 time_origin: parse_signed_milliseconds(
@@ -152,7 +153,7 @@ pub fn parse(
           }
           attrs_only(s, ["TIME_SLOT_ID", "TIME_VALUE"])
           leaf(s)
-          structural(s)
+          empty_content(s)
           times.push({
             id: required(s, "TIME_SLOT_ID"),
             milliseconds: match attribute(s, "TIME_VALUE") {
@@ -168,7 +169,7 @@ pub fn parse(
           "CONTROLLED_VOCABULARY_REF", "EXT_REF", "LEXICON_REF",
         ])
         leaf(n)
-        structural(n)
+        empty_content(n)
         let constraint = parse_constraint(
           attribute(n, "CONSTRAINTS").unwrap_or(""),
         )
@@ -214,8 +215,7 @@ pub fn parse(
       "CONSTRAINT" => {
         attrs_only(n, ["STEREOTYPE", "DESCRIPTION"])
         leaf(n)
-        structural(n)
-        ignore(parse_constraint(required(n, "STEREOTYPE")))
+        empty_content(n)
         extensions.elements.push(import_element(n))
       }
       "LICENSE"
@@ -232,7 +232,13 @@ pub fn parse(
     raise Invalid("missing HEADER or TIME_ORDER")
   }
   let d = Document::{
-    extensions,
+    // Keep empty positions only for URLs with at least one source attribute.
+    extensions: {
+      ..extensions,
+      media_attributes: media_attrs.filter(fn(x) {
+        media_sources.contains(x.id)
+      }),
+    },
     author: attribute(root, "AUTHOR").unwrap_or(""),
     date: attribute(root, "DATE").unwrap_or(""),
     version,

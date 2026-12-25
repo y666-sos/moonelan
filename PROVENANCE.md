@@ -21,7 +21,7 @@ AI was used for research, design, code, tests, debugging and documentation. The 
 
 `examples/compatibility` and compatibility tests are original synthetic multilingual corpus data designed against the same pinned EAF 2.8/3.0 schemas. `examples/foreign` embeds original synthetic data serialized by pympi-ling 1.70.2, with an optional TIME_VALUE independently omitted using Python ElementTree. No pympi implementation code, external recordings, organizer email or private application is included. Reference links are checked with the EAF 3.0 XSD because pympi does not expose their semantics. Internal CV bindings are independently inspected as XML as well as through pympi's CV model. External CV network fetching is deliberately left to callers.
 
-## 0.3.2 distribution boundary
+## Distribution boundary since 0.3.2
 
 The [EAF 3.0 format](https://www.mpi.nl/tools/elan/EAFv3.0.xsd) supplies the interoperable names, types and constraints. This version checks those conventions with handwritten MoonBit predicates, ordered child traversal and reference checks. The independent tests compare behavior against the pinned 2.8 and 3.0 schemas. Neither the XSD files nor a generator or extracted rule table is part of this version's source snapshot or package. No ELAN code, documentation passages, recordings or third-party corpora are included.
 

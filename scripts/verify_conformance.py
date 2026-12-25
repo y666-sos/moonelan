@@ -52,7 +52,7 @@ def build_cases(schema):
     for unit in ['milliseconds','NTSC-frames','PAL-frames']:
         variation('unit-'+unit,'HEADER','TIME_UNITS',unit)
     for t in ['0','0000','2147483647','2147483648','4294967295','  004294967295  ']: variation('time-'+t,'TIME_ORDER/TIME_SLOT','TIME_VALUE',t)
-    for t in ['-1','4294967296','1.5','1e3','+','1 2','999999999999999999999999999']: variation('bad-time-'+t,'TIME_ORDER/TIME_SLOT','TIME_VALUE',t,False)
+    for t in ['+0','-0','-0000','+4294967295','-1','4294967296','1.5','1e3','+','1 2','999999999999999999999999999']: variation('bad-time-'+t,'TIME_ORDER/TIME_SLOT','TIME_VALUE',t,False)
     for origin in ['-9223372036854775808','9223372036854775807','+0009223372036854775807','-0','  20  ']:
         for tag in ['MEDIA_DESCRIPTOR','LINKED_FILE_DESCRIPTOR']: variation('long-'+tag+origin,'HEADER/'+tag,'TIME_ORIGIN',origin)
     for origin in ['-9223372036854775809','9223372036854775808','4.0']:
@@ -105,6 +105,21 @@ def build_cases(schema):
     variation("attribute-whitespace", ".", "AUTHOR", "tab\tline\nreturn\r")
     variation("non-xml-space-time", "TIME_ORDER/TIME_SLOT", "TIME_VALUE", "\u00a01\u00a0", False)
     variation("non-xml-space-origin", "HEADER/MEDIA_DESCRIPTOR", "TIME_ORIGIN", "\u00a01\u00a0", False)
+    # anyURI is not a plain string. Keep relative paths, Unicode and escapes.
+    for key, bad in [('MEDIA_URL','http://[broken'), ('RELATIVE_MEDIA_URL','%m1'),
+                     ('EXTRACTED_FROM','a#b#c'), ('LINK_URL','1:bad'),
+                     ('RELATIVE_LINK_URL','//host:bad'), ('ASSOCIATED_WITH','%'),
+                     ('LICENSE_URL','%m1')]:
+        path = ('LICENSE' if key == 'LICENSE_URL' else 'HEADER/LINKED_FILE_DESCRIPTOR'
+                if key in ('LINK_URL','RELATIVE_LINK_URL','ASSOCIATED_WITH') else 'HEADER/MEDIA_DESCRIPTOR')
+        variation('bad-uri-'+key,path,key,bad,False)
+    for i, uri in enumerate(['//u[a]@h', '//host:2147483648', 'a[b]', 'x?%yy', '//user@user@host']):
+        variation('bad-authority-or-escape-'+str(i),'HEADER/MEDIA_DESCRIPTOR','MEDIA_URL',uri,False)
+    for i, uri in enumerate(['//user@[::1]:80/a', 'file:a#x[y]', 'urn:example:x', '', '../录音 sample%20A.wav', 'https://[::1]:443/a?x=1#f', 'file:///D:/a.wav']):
+        variation('uri-'+str(i),'HEADER/MEDIA_DESCRIPTOR','MEDIA_URL',uri)
+    for path in ['LANGUAGE','LINGUISTIC_TYPE','TIME_ORDER/TIME_SLOT','HEADER/MEDIA_DESCRIPTOR',
+                 'HEADER/LINKED_FILE_DESCRIPTOR','LOCALE','CONSTRAINT','LEXICON_REF','EXTERNAL_REF']:
+        r=parsed(BASE);r.find(path).text=' \n';invalid.append(('empty-content-'+path,xml(r)))
     # Required child cardinalities and ordering, unsupported child/attr and text.
     for label,mutate in [
       ('missing-header',lambda r:r.remove(r.find('HEADER'))),

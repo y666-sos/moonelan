@@ -187,6 +187,132 @@ pub fn file_set_time(
 }
 
 ///|
+/// An empty entry map with EXT_REF denotes a resource request, even if the
+/// vocabulary includes descriptions. CV_ID and CVE_ID are strings, not XML IDs.
+priv struct FileVocabulary {
+  external : Bool
+  entries : Map[String, Element]
+}
+
+///|
+priv struct VocabularyIndex {
+  primary : Map[String, FileVocabulary]
+  supplied : Map[String, Array[FileVocabulary]]
+  languages : Map[String, Bool]
+}
+
+///|
+fn index_vocabularies(
+  file : EafFile,
+  resources : Array[EafFile],
+) -> VocabularyIndex raise EafError {
+  validate_file(file)
+  let primary : Map[String, FileVocabulary] = Map([])
+  let supplied : Map[String, Array[FileVocabulary]] = Map([])
+  let languages = schema_key(file.root, ["LANGUAGE"], "LANG_ID")
+  for i, source in [file] + resources {
+    if i != 0 {
+      validate_file(source)
+      guard source.root.name == "CV_RESOURCE" else {
+        raise Invalid("expected external CV_RESOURCE")
+      }
+    }
+    // In a standalone ECV the schema's IDREF alone does not establish ID kind.
+    if source.root.name == "CV_RESOURCE" {
+      let declared = schema_key(source.root, ["LANGUAGE"], "LANG_ID")
+      for
+        path in [
+          ["CONTROLLED_VOCABULARY", "DESCRIPTION"],
+          ["CONTROLLED_VOCABULARY", "CV_ENTRY_ML", "CVE_VALUE"],
+        ] {
+        for e in schema_select(source.root, path) {
+          let lang = schema_token(attr(e.attributes, "LANG_REF").unwrap())
+          guard declared.contains(lang) else {
+            raise Invalid("undeclared resource language \{lang}")
+          }
+        }
+      }
+    }
+    for cv in schema_select(source.root, ["CONTROLLED_VOCABULARY"]) {
+      let id = attr(cv.attributes, "CV_ID").unwrap()
+      let entries : Map[String, Element] = Map([])
+      for e in cv.children {
+        if e.name == "CV_ENTRY_ML" {
+          entries[attr(e.attributes, "CVE_ID").unwrap()] = e
+        }
+      }
+      let vocabulary = FileVocabulary::{
+        entries,
+        external: entries.is_empty() && attr(cv.attributes, "EXT_REF") != None,
+      }
+      if i == 0 {
+        guard !primary.contains(id) else {
+          raise Invalid("ambiguous vocabulary \{id}")
+        }
+        primary[id] = vocabulary
+      } else {
+        match supplied.get(id) {
+          Some(items) => items.push(vocabulary)
+          None => supplied[id] = [vocabulary]
+        }
+      }
+    }
+  }
+  { primary, supplied, languages, }
+}
+
+///|
+fn vocabulary_entry(
+  index : VocabularyIndex,
+  cv : String,
+  entry : String,
+  context : String,
+) -> Element raise EafError {
+  let label = "\{context} CV_ID=\{cv} CVE_REF=\{entry}"
+  let declared = match index.primary.get(cv) {
+    None => raise Invalid("\{label}: missing vocabulary")
+    Some(v) => v
+  }
+  let source = if declared.external {
+    match index.supplied.get(cv) {
+      None => raise Invalid("\{label}: missing external CV resource")
+      Some([one]) => one
+      Some(_) => raise Invalid("\{label}: ambiguous external vocabulary")
+    }
+  } else {
+    declared
+  }
+  match source.entries.get(entry) {
+    None => raise Invalid("\{label}: missing entry")
+    Some(e) => e
+  }
+}
+
+///|
+fn entry_values(
+  entry : Element,
+  language : String?,
+  label : String,
+) -> Array[String] raise EafError {
+  let seen : Map[String, Bool] = Map([])
+  let values = []
+  for value in entry.children {
+    let lang = schema_token(attr(value.attributes, "LANG_REF").unwrap())
+    if language == None || language == Some(lang) {
+      guard !seen.contains(lang) else {
+        raise Invalid("\{label}: ambiguous entry language \{lang}")
+      }
+      seen[lang] = true
+      values.push(value.text)
+    }
+  }
+  guard !values.is_empty() else {
+    raise Invalid("\{label}: missing entry language " + language.unwrap_or(""))
+  }
+  values
+}
+
+///|
 /// Resolve a caller-supplied ECV resource by CV_ID, entry ID and language.
 /// No URL fetching; unresolved external content is an explicit error.
 pub fn file_cv_value(
@@ -196,51 +322,15 @@ pub fn file_cv_value(
   language : String,
   resource~ : EafFile? = None,
 ) -> String raise EafError {
-  validate_file(file)
-  let mut vocabularies = file.root.children.filter(fn(c) {
-    c.name == "CONTROLLED_VOCABULARY" &&
-    attr(c.attributes, "CV_ID") == Some(cv_id)
-  })
-  guard vocabularies.length() == 1 else {
-    raise Invalid("missing: " + "controlled vocabulary " + cv_id)
-  }
-  if !vocabularies[0].children.iter().any(fn(c) { c.name == "CV_ENTRY_ML" }) &&
-    attr(vocabularies[0].attributes, "EXT_REF") is Some(_) {
-    let external = match resource {
-      Some(r) => r
-      None => raise Invalid("missing: " + "external CV resource")
-    }
-    validate_file(external)
-    guard external.root.name == "CV_RESOURCE" else {
-      raise Invalid("expected CV_RESOURCE")
-    }
-    vocabularies = external.root.children.filter(fn(c) {
-      c.name == "CONTROLLED_VOCABULARY" &&
-      attr(c.attributes, "CV_ID") == Some(cv_id)
-    })
-    guard vocabularies.length() == 1 else {
-      raise Invalid("missing: " + "external vocabulary " + cv_id)
-    }
-  }
-  let mut selected : String? = None
-  for entry in vocabularies[0].children {
-    if entry.name == "CV_ENTRY_ML" &&
-      attr(entry.attributes, "CVE_ID") == Some(entry_id) {
-      for v in entry.children {
-        if v.name == "CVE_VALUE" &&
-          attr(v.attributes, "LANG_REF").map(schema_token) == Some(language) {
-          guard selected is None else {
-            raise Invalid("ambiguous CV entry/language")
-          }
-          selected = Some(v.text)
-        }
-      }
-    }
-  }
-  match selected {
-    Some(text) => text
-    None => raise Invalid("missing: CV entry/language")
-  }
+  let index = index_vocabularies(
+    file,
+    match resource {
+      Some(r) => [r]
+      None => []
+    },
+  )
+  let entry = vocabulary_entry(index, cv_id, entry_id, "lookup")
+  entry_values(entry, Some(language), "CV_ID=\{cv_id} CVE_REF=\{entry_id}")[0]
 }
 
 ///|
@@ -299,75 +389,70 @@ pub fn file_select_cv(
 }
 
 ///|
-/// Validate the meaning of CVE_REF bindings, beyond XSD's string datatype.
-/// Caller supplies external resources; unavailable external content is an error,
-/// never a silently successful validation. No network or file access occurs.
+fn validate_binding(
+  index : VocabularyIndex,
+  owner : Element,
+  node : Element,
+  cv : String?,
+) -> Unit raise EafError {
+  let entry_id = match attr(node.attributes, "CVE_REF") {
+    None => return
+    Some(id) => id
+  }
+  let annotation = file_annotation(node)
+  let key = if annotation { "ANNOTATION_ID" } else { "REF_LINK_ID" }
+  let id = schema_token(attr(node.attributes, key).unwrap())
+  let context = "\{key}=\{id}"
+  let cv_id = match cv {
+    Some(value) => value
+    None => raise Invalid("\{context} CVE_REF=\{entry_id} without vocabulary")
+  }
+  let entry = vocabulary_entry(index, cv_id, entry_id, context)
+  let label = "\{context} CV_ID=\{cv_id} CVE_REF=\{entry_id}"
+  let language = match attr(node.attributes, "LANG_REF") {
+    Some(value) => Some(schema_token(value))
+    None => attr(owner.attributes, "LANG_REF").map(schema_token)
+  }
+  if language is Some(lang) {
+    guard index.languages.contains(lang) else {
+      raise Invalid("\{label}: undeclared language \{lang}")
+    }
+  }
+  let values = entry_values(entry, language, label)
+  // A link's text is an independent description, not an ANNOTATION_VALUE.
+  if annotation && !values.contains(node.children[0].text) {
+    raise Invalid("\{label}: text mismatch")
+  }
+}
+
+///|
+/// Validate annotation and reference-link CVE_REF bindings beyond the schema.
+/// No resource is fetched implicitly. Internal entries take precedence.
 pub fn file_validate_vocabularies(
   file : EafFile,
   resources~ : Array[EafFile] = [],
 ) -> Unit raise EafError {
-  validate_file(file)
-  for resource in resources {
-    validate_file(resource)
-    guard resource.root.name == "CV_RESOURCE" else {
-      raise Invalid("expected external CV_RESOURCE")
+  let index = index_vocabularies(file, resources)
+  let bindings : Map[String, String] = Map([])
+  for t in schema_select(file.root, ["LINGUISTIC_TYPE"]) {
+    if attr(t.attributes, "CONTROLLED_VOCABULARY_REF") is Some(cv) {
+      bindings[attr(t.attributes, "LINGUISTIC_TYPE_ID").unwrap()] = cv
     }
   }
   for tier in schema_select(file.root, ["TIER"]) {
-    let type_id = attr(tier.attributes, "LINGUISTIC_TYPE_REF").unwrap()
-    let mut cv_id : String? = None
-    for t in schema_select(file.root, ["LINGUISTIC_TYPE"]) {
-      if attr(t.attributes, "LINGUISTIC_TYPE_ID") == Some(type_id) {
-        cv_id = attr(t.attributes, "CONTROLLED_VOCABULARY_REF")
-      }
-    }
+    let cv = bindings.get(attr(tier.attributes, "LINGUISTIC_TYPE_REF").unwrap())
     for wrapper in tier.children {
-      for a in wrapper.children {
-        if attr(a.attributes, "CVE_REF") is Some(entry_id) {
-          let cv = match cv_id {
-            Some(cv) => cv
-            None => raise Invalid("CVE_REF without tier vocabulary")
-          }
-          let candidates = resources.filter(fn(r) {
-            r.root.children.any(fn(c) {
-              c.name == "CONTROLLED_VOCABULARY" &&
-              attr(c.attributes, "CV_ID") == Some(cv)
-            })
-          })
-          guard candidates.length() <= 1 else {
-            raise Invalid("ambiguous external vocabulary")
-          }
-          let resource = if candidates.is_empty() {
-            None
-          } else {
-            Some(candidates[0])
-          }
-          let effective = match attr(a.attributes, "LANG_REF") {
-            Some(language) => Some(language)
-            None => attr(tier.attributes, "LANG_REF")
-          }
-          let languages = if effective is Some(language) {
-            [schema_token(language)]
-          } else {
-            schema_select(file.root, ["LANGUAGE"]).map(fn(l) {
-              schema_token(attr(l.attributes, "LANG_ID").unwrap())
-            })
-          }
-          let mut matches = false
-          let mut resolved = false
-          for language in languages {
-            let value = file_cv_value(file, cv, entry_id, language, resource~) catch {
-              _ => continue
-            }
-            resolved = true
-            if a.children[0].text == value {
-              matches = true
-            }
-          }
-          guard resolved && matches else {
-            raise Invalid("unresolved or mismatched CV binding")
-          }
-        }
+      validate_binding(index, tier, wrapper.children[0], cv)
+    }
+  }
+  for group in schema_select(file.root, ["REF_LINK_SET"]) {
+    let cv = attr(group.attributes, "CV_REF")
+    for link in group.children {
+      validate_binding(index, group, link, cv)
+    }
+    if cv is Some(name) {
+      guard index.primary.contains(name) else {
+        raise Invalid("unknown link set CV_REF=\{name}")
       }
     }
   }

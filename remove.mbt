@@ -17,11 +17,18 @@ fn annotation_parents(
 ///|
 /// Remove unused times/types without renumbering surviving identities.
 pub fn compact(d : Document) -> Document raise EafError {
+  compact_graph(d, prune_types=true)
+}
+
+///|
+fn compact_graph(d : Document, prune_types~ : Bool) -> Document raise EafError {
   validate(d)
   let times : Map[String, Bool] = Map([])
   let types : Map[String, Bool] = Map([])
   for t in d.tiers {
-    types[t.linguistic_type] = true
+    if prune_types {
+      types[t.linguistic_type] = true
+    }
     for a in t.annotations {
       if a is Aligned(_, lo, hi, _) {
         times[lo] = true
@@ -30,17 +37,26 @@ pub fn compact(d : Document) -> Document raise EafError {
     }
   }
   let result = snapshot(d)
-  {
+  let trimmed = {
     ..result,
     times: result.times.filter(fn(s) { times.contains(s.id) }),
-    types: result.types.filter(fn(t) { types.contains(t.id) }),
+    types: result.types.filter(fn(t) { !prune_types || types.contains(t.id) }),
+    extensions: {
+      ..result.extensions,
+      type_attributes: result.extensions.type_attributes.filter(fn(x) {
+        !prune_types || types.contains(x.id)
+      }),
+    },
   }
+  validate(trimmed)
+  trimmed
 }
 
 ///|
 /// Delete an annotation; cascade optionally removes all temporal/symbolic descendants.
 /// Surviving symbolic successors reconnect to the nearest surviving predecessor.
 /// A partial Time_Subdivision removal fails atomically instead of leaving a gap.
+/// Reclaim unused times, not type declarations: no tier was removed.
 pub fn remove_annotation(
   d : Document,
   id : String,
@@ -83,7 +99,7 @@ pub fn remove_annotation(
     }
     result.tiers[ti] = { ..t, annotations: kept, }
   }
-  compact(prune_extension_owners(result))
+  compact_graph(prune_extension_owners(result), prune_types=false)
 }
 
 ///|

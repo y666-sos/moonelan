@@ -22,6 +22,7 @@ pub(all) struct Extensions {
   elements : Array[Element]
   header_attributes : Array[(String, String)]
   header_elements : Array[Element]
+  // Keyed by URL, in occurrence order per URL (including empty positions).
   media_attributes : Array[ObjectAttributes]
   tier_attributes : Array[ObjectAttributes]
   type_attributes : Array[ObjectAttributes]
@@ -158,6 +159,7 @@ fn check_attrs(
     }
     seen[name] = true
     xml_text(value)
+    check_uri_attribute(name, value)
   }
   for name in required {
     guard seen.contains(name) else {
@@ -255,7 +257,8 @@ fn metadata_shape(
   }
   check_attrs(e.attributes, allowed, required)
   xml_text(e.text)
-  guard textual || e.text.trim().is_empty() else {
+  guard textual ||
+    (if children.is_empty() { e.text.is_empty() } else { xml_space(e.text) }) else {
     raise Invalid("text in structural metadata")
   }
   let mut entries_started = false
@@ -334,6 +337,18 @@ fn check_reference(
 }
 
 ///|
+fn media_groups(e : Extensions) -> Map[String, Array[ObjectAttributes]] {
+  let groups : Map[String, Array[ObjectAttributes]] = Map([])
+  for x in e.media_attributes {
+    match groups.get(x.id) {
+      Some(group) => group.push(x)
+      None => groups[x.id] = [x]
+    }
+  }
+  groups
+}
+
+///|
 fn validate_object_attrs(
   xs : Array[ObjectAttributes],
   targets : Map[String, Bool],
@@ -366,7 +381,7 @@ fn validate_extensions(
   let link_targets : Map[String, Bool] = Map([])
   let tiers : Map[String, Bool] = Map([])
   let types : Map[String, Bool] = Map([])
-  let media : Map[String, Bool] = Map([])
+  let constraints : Map[String, Bool] = Map([])
   for id, _ in ix.annotations {
     link_targets[id] = true
   }
@@ -375,9 +390,6 @@ fn validate_extensions(
   }
   for t in d.types {
     types[t.id] = true
-  }
-  for m in d.media {
-    media[m.url] = true
   }
   let count = Ref(0)
   for node in e.header_elements {
@@ -395,6 +407,14 @@ fn validate_extensions(
     }
     metadata_shape(node, d.version, 1, limits, count)
     let (key, target) = match node.name {
+      "CONSTRAINT" => {
+        let id = attr(node.attributes, "STEREOTYPE").unwrap()
+        guard parse_constraint(id) != Independent && !constraints.contains(id) else {
+          raise Invalid("empty or duplicate constraint declaration")
+        }
+        constraints[id] = true
+        continue
+      }
       "LANGUAGE" => ("LANG_ID", languages)
       "LOCALE" => ("LANGUAGE_CODE", locales)
       "EXTERNAL_REF" => ("EXT_REF_ID", external)
@@ -421,7 +441,18 @@ fn validate_extensions(
       }
     }
   }
-  validate_object_attrs(e.media_attributes, media, ["EXTRACTED_FROM"])
+  let counts : Map[String, Int32] = Map([])
+  for m in d.media {
+    counts[m.url] = counts.get(m.url).unwrap_or(0) + 1
+  }
+  for url, attrs in media_groups(e) {
+    guard counts.get(url) == Some(attrs.length()) else {
+      raise Invalid("orphan or ambiguous media metadata")
+    }
+    for x in attrs {
+      check_attrs(x.values, ["EXTRACTED_FROM"], [])
+    }
+  }
   validate_object_attrs(e.tier_attributes, tiers, [
     "DEFAULT_LOCALE", "EXT_REF", "LANG_REF",
   ])

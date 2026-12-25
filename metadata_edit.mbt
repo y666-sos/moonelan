@@ -68,9 +68,11 @@ fn prune_extension_owners(d : Document) -> Document {
   let annotations : Map[String, Bool] = Map([])
   let tiers : Map[String, Bool] = Map([])
   let types : Map[String, Bool] = Map([])
+  for t in d.types {
+    types[t.id] = true
+  }
   for t in d.tiers {
     tiers[t.id] = true
-    types[t.linguistic_type] = true
     for a in t.annotations {
       annotations[annotation_id(a)] = true
     }
