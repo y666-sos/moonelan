@@ -304,9 +304,9 @@ fn metadata_shape(
 ///|
 fn id_words(value : String) -> Array[String] {
   value
-  .replace(old="\t", new=" ")
-  .replace(old="\n", new=" ")
-  .replace(old="\r", new=" ")
+  .replace_all(old="\t", new=" ")
+  .replace_all(old="\n", new=" ")
+  .replace_all(old="\r", new=" ")
   .split(" ")
   .map(fn(s) { s.to_owned() })
   .filter(fn(s) { !s.is_empty() })

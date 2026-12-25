@@ -72,14 +72,16 @@ pub fn parse(
   guard root.element.name == "ANNOTATION_DOCUMENT" else {
     raise Invalid("expected EAF root")
   }
-  attrs_only(root, [
-    "AUTHOR", "DATE", "FORMAT", "VERSION", "xmlns:xsi", "xsi:noNamespaceSchemaLocation",
-  ])
   structural(root)
   let version = required(root, "VERSION")
   if version == "3.0" {
     // Do not silently repair malformed source structure during graph import.
     validate_file({ root: import_element(root), }, limits~)
+    discard_schema_hints(root)
+  } else {
+    attrs_only(root, [
+      "AUTHOR", "DATE", "FORMAT", "VERSION", "xmlns:xsi", "xsi:noNamespaceSchemaLocation",
+    ])
   }
   let format = attribute(root, "FORMAT").unwrap_or(version)
   guard format == version else {
@@ -177,9 +179,12 @@ pub fn parse(
         let constraint = parse_constraint(
           attribute(n, "CONSTRAINTS").unwrap_or(""),
         )
-        let alignable = attribute(n, "TIME_ALIGNABLE").unwrap_or("true")
-        guard parse_boolean(alignable) == is_time_alignable(constraint) else {
-          raise Invalid("TIME_ALIGNABLE conflicts with constraint")
+        // TIME_ALIGNABLE is optional and has no schema default. A symbolic
+        // constraint already determines the kind when the flag is absent.
+        if attribute(n, "TIME_ALIGNABLE") is Some(alignable) {
+          guard parse_boolean(alignable) == is_time_alignable(constraint) else {
+            raise Invalid("TIME_ALIGNABLE conflicts with constraint")
+          }
         }
         let metadata = extra_attrs(n, [
           "CONTROLLED_VOCABULARY_REF", "EXT_REF", "LEXICON_REF", "GRAPHIC_REFERENCES",

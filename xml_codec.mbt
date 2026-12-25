@@ -124,6 +124,19 @@ fn xml_tree(text : String, limits : Limits) -> XmlNode raise EafError {
 }
 
 ///|
+/// Only on the private, freshly parsed tree AFTER full file validation.
+/// EAF has no qualified data attributes. The remaining qualified names are
+/// namespace declarations and checked xsi hints, not graph metadata.
+fn discard_schema_hints(n : XmlNode) -> Unit {
+  n.element.attributes.retain(fn(a) {
+    a.name != "xmlns" && !a.name.contains(":")
+  })
+  for child in n.children {
+    discard_schema_hints(child)
+  }
+}
+
+///|
 fn attrs_only(n : XmlNode, allowed : Array[String]) -> Unit raise EafError {
   for a in n.element.attributes {
     guard allowed.contains(a.name) else {
@@ -175,9 +188,13 @@ fn parse_milliseconds(s : String) -> Int64 raise EafError {
 pub fn is_eaf_xml(text : String) -> Bool {
   try {
     let n = xml_tree(text, default_limits())
+    // Keep the lightweight root-only probe for legacy and incomplete inputs.
+    // Nonstandard hint prefixes must resolve as actual schema annotations.
     attrs_only(n, [
       "AUTHOR", "DATE", "FORMAT", "VERSION", "xmlns:xsi", "xsi:noNamespaceSchemaLocation",
-    ])
+    ]) catch {
+      _ => validate_file({ root: import_element(n), })
+    }
     structural(n)
     n.element.name == "ANNOTATION_DOCUMENT"
   } catch {

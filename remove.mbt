@@ -21,6 +21,38 @@ pub fn compact(d : Document) -> Document raise EafError {
 }
 
 ///|
+/// An unaligned boundary between equal anchors is tied to them even when
+/// neither anchor is referenced directly. Removing either one can turn an
+/// intact subdivision into a gap. Account for the implicit range endpoints too.
+fn retain_tied_anchors(
+  slots : Array[TimeSlot],
+  keep : Map[String, Bool],
+) -> Unit {
+  let mut left = -1
+  let mut lower = 0L
+  let mut pending = false
+  for i, slot in slots {
+    match slot.milliseconds {
+      None => if keep.contains(slot.id) { pending = true }
+      Some(upper) => {
+        if pending && lower == upper {
+          if left >= 0 {
+            keep[slots[left].id] = true
+          }
+          keep[slot.id] = true
+        }
+        pending = false
+        left = i
+        lower = upper
+      }
+    }
+  }
+  if pending && lower == 4294967295L {
+    keep[slots[left].id] = true
+  }
+}
+
+///|
 fn compact_graph(d : Document, prune_types~ : Bool) -> Document raise EafError {
   validate(d)
   let times : Map[String, Bool] = Map([])
@@ -36,6 +68,7 @@ fn compact_graph(d : Document, prune_types~ : Bool) -> Document raise EafError {
       }
     }
   }
+  retain_tied_anchors(d.times, times)
   let result = snapshot(d)
   let trimmed = {
     ..result,
