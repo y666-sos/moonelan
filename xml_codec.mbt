@@ -1,12 +1,4 @@
 ///|
-/// EAF reuses the ecosystem XML reader; DTDs are rejected before expansion.
-priv struct XmlNode {
-  element : @xml.XmlElement
-  children : Array[XmlNode]
-  text : StringBuilder
-}
-
-///|
 /// Compare XML IDs, references and typed scalars in their value space.
 /// In particular, do NOT trim string keys (tier, type, CV and entry IDs),
 /// labels, AUTHOR or annotation text.
@@ -25,30 +17,19 @@ fn graph_attribute(key : String, value : String) -> String {
     | "LEX_REF_ID"
     | "EXT_REF_ID"
     | "LINK_SET_ID"
-    | "REF_LINK_ID"
-    | "TIME_SLOT_REF1"
-    | "TIME_SLOT_REF2"
-    | "ANNOTATION_REF"
-    | "PREVIOUS_ANNOTATION"
-    | "LANG_REF"
-    | "DEFAULT_LOCALE"
-    | "CONSTRAINTS"
-    | "LEXICON_REF"
-    | "REF1"
-    | "REF2"
-    | "EXT_REF"
-    | "REFS" => schema_token(value)
+    | "REF_LINK_ID" => schema_token(value)
+    _ if schema_idref(key) => schema_token(value)
     _ => value
   }
 }
 
 ///|
-fn attribute(n : XmlNode, key : String) -> String? {
-  n.element.get(key).map(fn(value) { graph_attribute(key, value) })
+fn attribute(n : Element, key : String) -> String? {
+  attr(n.attributes, key)
 }
 
 ///|
-fn required(n : XmlNode, key : String) -> String raise EafError {
+fn required(n : Element, key : String) -> String raise EafError {
   match attribute(n, key) {
     Some(s) => {
       guard !s.is_empty() else {
@@ -61,7 +42,19 @@ fn required(n : XmlNode, key : String) -> String raise EafError {
 }
 
 ///|
-fn xml_tree(text : String, limits : Limits) -> XmlNode raise EafError {
+/// QName has collapsed whitespace. Normalize it also on caller-built
+/// files because some independent readers compare xsi:type literally.
+/// Namespace declarations (including xmlns:type) are not instance fields.
+fn instance_scalar(key : String, value : String) -> String {
+  if key.has_suffix(":type") && key != "xmlns:type" {
+    schema_token(value)
+  } else {
+    value
+  }
+}
+
+///|
+fn xml_tree(text : String, limits : Limits) -> Element raise EafError {
   guard limits.input_units > 0 && limits.nodes > 0 && limits.depth > 0 else {
     raise Budget("invalid XML limits")
   }
@@ -70,11 +63,15 @@ fn xml_tree(text : String, limits : Limits) -> XmlNode raise EafError {
   }
   reject_dtd(text)
   let reader = @xml.Reader::from_string(text)
-  let stack : Array[XmlNode] = []
-  let roots : Array[XmlNode] = []
+  let stack : Array[(Element, StringBuilder)] = []
+  let roots : Array[Element] = []
   let mut count = 0
   while true {
-    let ev = reader.read_event() catch { _ => raise Xml("malformed XML") }
+    let ev = reader.read_event() catch {
+      @xml.At(error=@xml.InvalidEntity("entity expansion limit exceeded"), ..) =>
+        raise Budget("XML entity expansion limit exceeded")
+      _ => raise Xml("malformed XML")
+    }
     count += 1
     guard count <= limits.nodes else {
       raise Budget("XML node/event budget exceeded")
@@ -89,20 +86,41 @@ fn xml_tree(text : String, limits : Limits) -> XmlNode raise EafError {
         guard stack.length() < limits.depth && stack.length() < 32 else {
           raise Budget("XML nesting too deep")
         }
-        let n = XmlNode::{ element: e, children: [], text: StringBuilder(), }
+        let n : Element = {
+          name: e.name,
+          attributes: e.attributes.map(a => {
+            (a.name, instance_scalar(a.name, a.value))
+          }),
+          children: [],
+          text: "",
+        }
+        if ev.kind is @xml.Start(_) {
+          stack.push((n, StringBuilder()))
+        } else if stack.is_empty() {
+          roots.push(n)
+        } else {
+          stack[stack.length() - 1].0.children.push(n)
+        }
+      }
+      @xml.End(_) => {
+        guard stack.pop() is Some((open, content)) else {
+          raise Xml("unexpected closing tag")
+        }
+        let n = { ..open, text: content.to_string(), }
         if stack.is_empty() {
           roots.push(n)
         } else {
-          stack[stack.length() - 1].children.push(n)
-        }
-        if ev.kind is @xml.Start(_) {
-          stack.push(n)
+          stack[stack.length() - 1].0.children.push(n)
         }
       }
-      @xml.End(_) => ignore(stack.pop())
+      @xml.PI(target~, ..) => {
+        guard !target.contains(":") else {
+          raise Xml("colon in processing instruction target")
+        }
+      }
       @xml.Text(s) | @xml.CData(s) =>
         if !stack.is_empty() {
-          stack[stack.length() - 1].text.write_string(s)
+          stack[stack.length() - 1].1.write_string(s)
         } else {
           guard xml_space(s) else { raise Xml("text outside root") }
         }
@@ -125,43 +143,26 @@ fn xml_tree(text : String, limits : Limits) -> XmlNode raise EafError {
 }
 
 ///|
-/// Only on the private, freshly parsed tree AFTER full file validation.
-/// EAF has no qualified data attributes. The remaining qualified names are
-/// namespace declarations and checked xsi hints, not graph metadata.
-fn discard_schema_hints(n : XmlNode) -> Unit {
-  n.element.attributes.retain(fn(a) {
-    a.name != "xmlns" && !a.name.contains(":")
-  })
-  for child in n.children {
-    discard_schema_hints(child)
+fn attrs_only(n : Element, allowed : Array[String]) -> Unit raise EafError {
+  for (name, _) in n.attributes {
+    guard allowed.contains(name) else { raise Unsupported("attribute \{name}") }
   }
 }
 
 ///|
-fn attrs_only(n : XmlNode, allowed : Array[String]) -> Unit raise EafError {
-  for a in n.element.attributes {
-    guard allowed.contains(a.name) else {
-      raise Unsupported("attribute \{a.name}")
-    }
-  }
-}
-
-///|
-fn structural(n : XmlNode) -> Unit raise EafError {
-  guard xml_space(n.text.to_string()) else {
+fn structural(n : Element) -> Unit raise EafError {
+  guard xml_space(n.text) else {
     raise Invalid("text outside ANNOTATION_VALUE or PROPERTY")
   }
 }
 
 ///|
-fn empty_content(n : XmlNode) -> Unit raise EafError {
-  guard n.text.to_string().is_empty() else {
-    raise Invalid("text in empty element")
-  }
+fn empty_content(n : Element) -> Unit raise EafError {
+  guard n.text.is_empty() else { raise Invalid("text in empty element") }
 }
 
 ///|
-fn leaf(n : XmlNode) -> Unit raise EafError {
+fn leaf(n : Element) -> Unit raise EafError {
   guard n.children.is_empty() else {
     raise Invalid("nested content in leaf element")
   }
@@ -187,17 +188,21 @@ fn parse_milliseconds(s : String) -> Int64 raise EafError {
 ///|
 /// Public structural probe for editors that need root recognition before import.
 pub fn is_eaf_xml(text : String) -> Bool {
+  default_limits().is_eaf_xml(text)
+}
+
+///|
+/// `is_eaf_xml` with explicit limits for this operation and all nested checks.
+pub fn Limits::is_eaf_xml(limits : Limits, text : String) -> Bool {
   try {
-    let n = xml_tree(text, default_limits())
+    let n = xml_tree(text, limits)
     // Keep the lightweight root-only probe for legacy and incomplete inputs.
     // Nonstandard hint prefixes must resolve as actual schema annotations.
-    attrs_only(n, [
-      "AUTHOR", "DATE", "FORMAT", "VERSION", "xmlns:xsi", "xsi:noNamespaceSchemaLocation",
-    ]) catch {
-      _ => validate_file({ root: import_element(n), })
+    ignore(checked_namespaces(n, Map([]), legacy=true)) catch {
+      _ => validate_file({ root: n, }, limits~)
     }
     structural(n)
-    n.element.name == "ANNOTATION_DOCUMENT"
+    n.name == "ANNOTATION_DOCUMENT"
   } catch {
     _ => false
   }

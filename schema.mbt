@@ -4,24 +4,38 @@ fn schema_token(value : String) -> String {
 }
 
 ///|
-fn schema_shape(
+/// IDREF and IDREFS share the global XML ID space. String-valued EAF
+/// keys (e.g. tier names, CVE_REF and SVG_REF) are not XML references.
+fn schema_idref(key : String) -> Bool {
+  match key {
+    "TIME_SLOT_REF1"
+    | "TIME_SLOT_REF2"
+    | "ANNOTATION_REF"
+    | "PREVIOUS_ANNOTATION"
+    | "LANG_REF"
+    | "DEFAULT_LOCALE"
+    | "CONSTRAINTS"
+    | "LEXICON_REF"
+    | "REF1"
+    | "REF2"
+    | "EXT_REF"
+    | "REFS" => true
+    _ => false
+  }
+}
+
+///|
+/// Resolve prefixes before reading hints, regardless of attribute order.
+fn checked_namespaces(
   e : Element,
-  depth : Int32,
-  limits : Limits,
-  count : Ref[Int32],
-  ids : Map[String, Bool],
-  refs : Array[String],
   inherited : Map[String, String],
-) -> Unit raise EafError {
-  guard depth <= limits.depth else { raise Budget("EAF depth") }
-  count.val += 1
-  guard count.val <= limits.nodes else { raise Budget("EAF nodes") }
-  let (required, optional) = file_fields(e.name)
+  legacy~ : Bool = false,
+) -> Map[String, String] raise EafError {
   let namespaces = inherited.copy()
   for (name, value) in e.attributes {
     if name.has_prefix("xmlns:") {
       let prefix = name[6:].to_owned()
-      validate_xml_id(prefix)
+      validate_xml_prefix(prefix)
       guard namespace_uri(value) &&
         prefix != "xmlns" &&
         value != "http://www.w3.org/2000/xmlns/" &&
@@ -55,6 +69,9 @@ fn schema_shape(
         raise Invalid("duplicate schema instance attribute")
       }
       instance_fields[parts[1]] = true
+      guard !legacy || parts[1] == "noNamespaceSchemaLocation" else {
+        raise Invalid("unsupported legacy schema instance attribute")
+      }
       match parts[1] {
         "noNamespaceSchemaLocation" => ()
         "schemaLocation" => {
@@ -91,6 +108,32 @@ fn schema_shape(
         }
         _ => raise Invalid("unknown schema instance attribute")
       }
+      continue
+    }
+    if legacy && !["AUTHOR", "DATE", "FORMAT", "VERSION"].contains(name) {
+      raise Invalid("unknown EAF root attribute")
+    }
+  }
+  namespaces
+}
+
+///|
+fn schema_shape(
+  e : Element,
+  depth : Int32,
+  limits : Limits,
+  count : Ref[Int32],
+  ids : Map[String, Bool],
+  refs : Array[String],
+  inherited : Map[String, String],
+) -> Unit raise EafError {
+  guard depth <= limits.depth else { raise Budget("EAF depth") }
+  count.val += 1
+  guard count.val <= limits.nodes else { raise Budget("EAF nodes") }
+  let (required, optional) = file_fields(e.name)
+  let namespaces = checked_namespaces(e, inherited)
+  for (name, value) in e.attributes {
+    if name == "xmlns" || name.contains(":") {
       continue
     }
     guard required.contains(name) || optional.contains(name) else {
@@ -133,18 +176,7 @@ fn schema_shape(
         guard !ids.contains(token) else { raise Invalid("duplicate XML ID") }
         ids[token] = true
       }
-      "TIME_SLOT_REF1"
-      | "TIME_SLOT_REF2"
-      | "ANNOTATION_REF"
-      | "PREVIOUS_ANNOTATION"
-      | "LANG_REF"
-      | "DEFAULT_LOCALE"
-      | "CONSTRAINTS"
-      | "LEXICON_REF"
-      | "REF1"
-      | "REF2"
-      | "EXT_REF"
-      | "REFS" => {
+      _ if schema_idref(name) => {
         let multiple = name == "REFS" ||
           (
             name == "EXT_REF" &&
@@ -168,7 +200,7 @@ fn schema_shape(
     }
   }
   for name in required {
-    guard seen.contains(name) else {
+    guard attribute(e, name) is Some(_) else {
       raise Invalid("missing EAF attribute \{name}")
     }
   }

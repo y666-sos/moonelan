@@ -236,9 +236,47 @@ pub(all) struct Limits {
   tiers : Int32
   annotations : Int32
 }
+pub fn Limits::add_tier(Self, Document, Tier, Constraint, times? : Array[TimeSlot]) -> Document raise EafError
+pub fn Limits::annotation_timing(Self, Document, String) -> Timing raise EafError
+pub fn Limits::annotations_between(Self, Document, String, Int64, Int64) -> Array[Annotation] raise EafError
+pub fn Limits::children(Self, Document, String, String) -> Array[Annotation] raise EafError
+pub fn Limits::compact(Self, Document) -> Document raise EafError
+pub fn Limits::corpus_records(Self, Document) -> Array[CorpusRecord] raise EafError
+pub fn Limits::corpus_rows(Self, Document) -> Array[CorpusRow] raise EafError
+pub fn Limits::document_file(Self, Document) -> EafFile raise EafError
 pub fn Limits::equal(Self, Self) -> Bool
+pub fn Limits::extract_roots(Self, Document, Array[String]) -> Document raise EafError
+pub fn Limits::file_cv_value(Self, EafFile, String, String, String, resource? : EafFile?) -> String raise EafError
+pub fn Limits::file_rename_annotation(Self, EafFile, String, String) -> EafFile raise EafError
+pub fn Limits::file_select_cv(Self, EafFile, String, String, String, resource? : EafFile?) -> EafFile raise EafError
+pub fn Limits::file_set_time(Self, EafFile, String, Int64?) -> EafFile raise EafError
+pub fn Limits::file_set_value(Self, EafFile, String, String) -> EafFile raise EafError
+pub fn Limits::file_validate_vocabularies(Self, EafFile, resources? : Array[EafFile]) -> Unit raise EafError
+pub fn Limits::insert_reference(Self, Document, String, String, String, String, after? : String?) -> Document raise EafError
+pub fn Limits::is_eaf_xml(Self, String) -> Bool
 pub fn Limits::not_equal(Self, Self) -> Bool
+pub fn Limits::parent_annotation(Self, Document, String) -> String? raise EafError
+pub fn Limits::reference_path(Self, Document, String) -> Array[String] raise EafError
+pub fn Limits::remove_annotation(Self, Document, String, cascade? : Bool) -> Document raise EafError
+pub fn Limits::remove_tier(Self, Document, String) -> Document raise EafError
+pub fn Limits::rename_annotation(Self, Document, String, String) -> Document raise EafError
+pub fn Limits::rename_tier(Self, Document, String, String) -> Document raise EafError
+pub fn Limits::replace_annotations(Self, Document, String, Array[Annotation], times? : Array[TimeSlot]) -> Document raise EafError
+pub fn Limits::resample(Self, Document, Int32, Int32, offset? : Int64) -> Document raise EafError
+pub fn Limits::resolve(Self, Document, String) -> Span raise EafError
+pub fn Limits::retime(Self, Document, Array[TimeSlot]) -> Document raise EafError
+pub fn Limits::rows_between(Self, Document, Int64, Int64) -> Array[CorpusRow] raise EafError
+pub fn Limits::select_tiers(Self, Document, Array[String]) -> Document raise EafError
+pub fn Limits::set_controlled_value(Self, Document, String, String, String) -> Document raise EafError
+pub fn Limits::set_value(Self, Document, String, String) -> Document raise EafError
+pub fn Limits::tier_ancestors(Self, Document, String) -> Array[String] raise EafError
+pub fn Limits::tier_order(Self, Document) -> Array[String] raise EafError
+pub fn Limits::to_csv(Self, Document) -> String raise EafError
+pub fn Limits::to_json(Self, Document) -> String raise EafError
 pub fn Limits::to_repr(Self) -> @debug.Repr
+pub fn Limits::validate_temporal(Self, Document) -> Unit raise EafError
+pub fn Limits::vocabulary_choices(Self, Document, String, String) -> Array[VocabularyChoice] raise EafError
+pub fn Limits::write(Self, Document) -> String raise EafError
 
 #derive(Eq, @debug.Debug)
 pub(all) struct LinguisticType {

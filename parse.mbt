@@ -12,18 +12,17 @@ fn parse_constraint(name : String) -> Constraint raise EafError {
 
 ///|
 fn parse_annotation(
-  n : XmlNode,
+  n : Element,
   extras : Array[ObjectAttributes],
 ) -> Annotation raise EafError {
-  guard n.element.name == "ANNOTATION" && n.children.length() == 1 else {
+  guard n.name == "ANNOTATION" && n.children.length() == 1 else {
     raise Invalid("expected one wrapped annotation")
   }
   attrs_only(n, [])
   structural(n)
   let a = n.children[0]
   structural(a)
-  guard a.children.length() == 1 &&
-    a.children[0].element.name == "ANNOTATION_VALUE" else {
+  guard a.children.length() == 1 && a.children[0].name == "ANNOTATION_VALUE" else {
     raise Invalid("expected one annotation value")
   }
   let value = a.children[0]
@@ -33,7 +32,7 @@ fn parse_annotation(
   if !metadata.is_empty() {
     extras.push({ id: required(a, "ANNOTATION_ID"), values: metadata, })
   }
-  match a.element.name {
+  match a.name {
     "ALIGNABLE_ANNOTATION" => {
       attrs_only(a, [
         "ANNOTATION_ID", "TIME_SLOT_REF1", "TIME_SLOT_REF2", "EXT_REF", "LANG_REF",
@@ -43,7 +42,7 @@ fn parse_annotation(
         required(a, "ANNOTATION_ID"),
         required(a, "TIME_SLOT_REF1"),
         required(a, "TIME_SLOT_REF2"),
-        value.text.to_string(),
+        value.text,
       )
     }
     "REF_ANNOTATION" => {
@@ -55,7 +54,7 @@ fn parse_annotation(
         required(a, "ANNOTATION_ID"),
         required(a, "ANNOTATION_REF"),
         attribute(a, "PREVIOUS_ANNOTATION"),
-        value.text.to_string(),
+        value.text,
       )
     }
     _ => raise Unsupported("annotation element")
@@ -68,21 +67,28 @@ pub fn parse(
   text : String,
   limits~ : Limits = default_limits(),
 ) -> Document raise EafError {
-  let root = xml_tree(text, limits)
-  guard root.element.name == "ANNOTATION_DOCUMENT" else {
+  project_graph(xml_tree(text, limits), limits, legacy=true)
+}
+
+///|
+/// File projections require the complete 3.0 grammar. Only the graph XML
+/// entry point also accepts the legacy 2.8 subset.
+fn project_graph(
+  root : Element,
+  limits : Limits,
+  legacy~ : Bool,
+) -> Document raise EafError {
+  guard root.name == "ANNOTATION_DOCUMENT" else {
     raise Invalid("expected EAF root")
   }
   structural(root)
   let version = required(root, "VERSION")
-  if version == "3.0" {
-    // Do not silently repair malformed source structure during graph import.
-    validate_file({ root: import_element(root), }, limits~)
-    discard_schema_hints(root)
+  if version == "3.0" || !legacy {
+    validate_file({ root, }, limits~)
   } else {
-    attrs_only(root, [
-      "AUTHOR", "DATE", "FORMAT", "VERSION", "xmlns:xsi", "xsi:noNamespaceSchemaLocation",
-    ])
+    ignore(checked_namespaces(root, Map([]), legacy=true))
   }
+  let root = graph_element(root, version == "3.0")
   let format = attribute(root, "FORMAT").unwrap_or(version)
   guard format == version else {
     raise Unsupported("different FORMAT and VERSION")
@@ -98,7 +104,7 @@ pub fn parse(
   let mut header = false
   let mut time_order = false
   for n in root.children {
-    match n.element.name {
+    match n.name {
       "HEADER" => {
         guard !header else { raise Invalid("duplicate HEADER") }
         header = true
@@ -115,7 +121,7 @@ pub fn parse(
         }
         for c in n.children {
           leaf(c)
-          match c.element.name {
+          match c.name {
             "MEDIA_DESCRIPTOR" => {
               attrs_only(c, [
                 "MEDIA_URL", "RELATIVE_MEDIA_URL", "MIME_TYPE", "TIME_ORIGIN", "EXTRACTED_FROM",
@@ -138,12 +144,9 @@ pub fn parse(
             }
             "PROPERTY" => {
               attrs_only(c, ["NAME"])
-              properties.push(
-                (attribute(c, "NAME").unwrap_or(""), c.text.to_string()),
-              )
+              properties.push((attribute(c, "NAME").unwrap_or(""), c.text))
             }
-            "LINKED_FILE_DESCRIPTOR" =>
-              extensions.header_elements.push(import_element(c, graph=true))
+            "LINKED_FILE_DESCRIPTOR" => extensions.header_elements.push(c)
             _ => raise Unsupported("HEADER child")
           }
         }
@@ -154,7 +157,7 @@ pub fn parse(
         attrs_only(n, [])
         structural(n)
         for s in n.children {
-          guard s.element.name == "TIME_SLOT" else {
+          guard s.name == "TIME_SLOT" else {
             raise Unsupported("TIME_ORDER child")
           }
           attrs_only(s, ["TIME_SLOT_ID", "TIME_VALUE"])
@@ -225,7 +228,7 @@ pub fn parse(
         attrs_only(n, ["STEREOTYPE", "DESCRIPTION"])
         leaf(n)
         empty_content(n)
-        extensions.elements.push(import_element(n, graph=true))
+        extensions.elements.push(n)
       }
       "LICENSE"
       | "LOCALE"
@@ -233,9 +236,8 @@ pub fn parse(
       | "CONTROLLED_VOCABULARY"
       | "LEXICON_REF"
       | "REF_LINK_SET"
-      | "EXTERNAL_REF" =>
-        extensions.elements.push(import_element(n, graph=true))
-      _ => raise Unsupported("EAF element \{n.element.name}")
+      | "EXTERNAL_REF" => extensions.elements.push(n)
+      _ => raise Unsupported("EAF element \{n.name}")
     }
   }
   guard header && time_order else {

@@ -34,9 +34,7 @@ pub fn parse_file(
   text : String,
   limits~ : Limits = default_limits(),
 ) -> EafFile raise EafError {
-  let file = EafFile::{
-    root: canonical_root_date(import_element(xml_tree(text, limits))),
-  }
+  let file = EafFile::{ root: canonical_root_date(xml_tree(text, limits)), }
   validate_file(file, limits~)
   file
 }
@@ -49,13 +47,7 @@ pub fn write_file(
   limits~ : Limits = default_limits(),
 ) -> String raise EafError {
   validate_file(file, limits~)
-  let w = @xml.Writer::new()
-  try {
-    write_element(w, canonical_root_date(file.root))
-    w.to_string()
-  } catch {
-    _ => raise Xml("file serialization")
-  }
+  encode_root(canonical_root_date(file.root), limits)
 }
 
 ///|
@@ -65,12 +57,24 @@ pub fn file_document(
   file : EafFile,
   limits~ : Limits = default_limits(),
 ) -> Document raise EafError {
-  parse(write_file(file, limits~), limits~)
+  project_graph(file.root, limits, legacy=false)
 }
 
 ///|
 pub fn document_file(d : Document) -> EafFile raise EafError {
-  parse_file(write(d))
+  default_limits().document_file(d)
+}
+
+///|
+/// `document_file` with explicit limits for this operation and all nested checks.
+pub fn Limits::document_file(
+  limits : Limits,
+  d : Document,
+) -> EafFile raise EafError {
+  ignore(validated_graph(d, limits))
+  let file = EafFile::{ root: canonical_root_date(document_root(d)), }
+  validate_file(file, limits~)
+  file
 }
 
 ///|
@@ -88,14 +92,25 @@ fn file_annotation(e : Element) -> Bool {
 }
 
 ///|
-/// Transactional rename updates annotation, previous and cross/group links.
+/// Transactional rename updates every matching XML IDREF and IDREFS token.
 /// Text values, CV entry names and unrelated string attributes are untouched.
 pub fn file_rename_annotation(
   file : EafFile,
   old : String,
   fresh : String,
 ) -> EafFile raise EafError {
-  validate_file(file)
+  default_limits().file_rename_annotation(file, old, fresh)
+}
+
+///|
+/// `file_rename_annotation` with explicit limits for this operation and all nested checks.
+pub fn Limits::file_rename_annotation(
+  limits : Limits,
+  file : EafFile,
+  old : String,
+  fresh : String,
+) -> EafFile raise EafError {
+  validate_file(file, limits~)
   validate_xml_id(fresh)
   guard fresh == schema_token(fresh) else {
     raise Invalid("noncanonical new ID")
@@ -105,25 +120,19 @@ pub fn file_rename_annotation(
     let is_annotation = file_annotation(e)
     let values = e.attributes.map(fn(pair) {
       let (name, value) = pair
-      let direct = (
-          is_annotation &&
-          ["ANNOTATION_ID", "ANNOTATION_REF", "PREVIOUS_ANNOTATION"].contains(
-            name,
-          )
-        ) ||
-        (e.name == "CROSS_REF_LINK" && ["REF1", "REF2"].contains(name))
       if is_annotation && name == "ANNOTATION_ID" && schema_token(value) == old {
         found.val = true
-      }
-      if direct && schema_token(value) == old {
         (name, fresh)
-      } else if e.name == "GROUP_REF_LINK" && name == "REFS" {
-        (
-          name,
-          id_words(value)
-          .map(fn(id) { if id == old { fresh } else { id } })
-          .join(" "),
-        )
+      } else if schema_idref(name) {
+        let refs = id_words(value)
+        if refs.contains(old) {
+          (
+            name,
+            refs.map(fn(id) { if id == old { fresh } else { id } }).join(" "),
+          )
+        } else {
+          pair
+        }
       } else {
         pair
       }
@@ -132,7 +141,7 @@ pub fn file_rename_annotation(
   })
   guard found.val else { raise Invalid("missing: " + "annotation " + old) }
   let result = EafFile::{ root, }
-  validate_file(result)
+  validate_file(result, limits~)
   result
 }
 
@@ -144,7 +153,29 @@ pub fn file_set_value(
   id : String,
   value : String,
 ) -> EafFile raise EafError {
-  validate_file(file)
+  default_limits().file_set_value(file, id, value)
+}
+
+///|
+/// `file_set_value` with explicit limits for this operation and all nested checks.
+pub fn Limits::file_set_value(
+  limits : Limits,
+  file : EafFile,
+  id : String,
+  value : String,
+) -> EafFile raise EafError {
+  update_annotation_value(file, id, value, None, limits)
+}
+
+///|
+fn update_annotation_value(
+  file : EafFile,
+  id : String,
+  value : String,
+  binding : (String, String)?,
+  limits : Limits,
+) -> EafFile raise EafError {
+  validate_file(file, limits~)
   xml_text(value)
   let found = Ref(false)
   let root = file_map(file.root, fn(e) {
@@ -153,7 +184,10 @@ pub fn file_set_value(
       found.val = true
       {
         ..e,
-        attributes: e.attributes.filter(fn(p) { p.0 != "CVE_REF" }),
+        attributes: match binding {
+          None => e.attributes.filter(fn(p) { p.0 != "CVE_REF" })
+          Some((entry, language)) => bound_attrs(e.attributes, entry, language)
+        },
         children: e.children.map(fn(c) {
           if c.name == "ANNOTATION_VALUE" {
             { ..c, text: value, }
@@ -168,7 +202,7 @@ pub fn file_set_value(
   })
   guard found.val else { raise Invalid("missing: " + "annotation " + id) }
   let result = EafFile::{ root, }
-  validate_file(result)
+  validate_file(result, limits~)
   result
 }
 
@@ -180,7 +214,18 @@ pub fn file_set_time(
   id : String,
   value : Int64?,
 ) -> EafFile raise EafError {
-  validate_file(file)
+  default_limits().file_set_time(file, id, value)
+}
+
+///|
+/// `file_set_time` with explicit limits for this operation and all nested checks.
+pub fn Limits::file_set_time(
+  limits : Limits,
+  file : EafFile,
+  id : String,
+  value : Int64?,
+) -> EafFile raise EafError {
+  validate_file(file, limits~)
   if value is Some(n) {
     guard n >= 0L && n <= 4294967295L else { raise Invalid("TIME_VALUE range") }
   }
@@ -200,7 +245,7 @@ pub fn file_set_time(
   })
   guard found.val else { raise Invalid("missing: " + "time slot " + id) }
   let result = EafFile::{ root, }
-  validate_file(result)
+  validate_file(result, limits~)
   result
 }
 
@@ -223,14 +268,15 @@ priv struct VocabularyIndex {
 fn index_vocabularies(
   file : EafFile,
   resources : Array[EafFile],
+  limits : Limits,
 ) -> VocabularyIndex raise EafError {
-  validate_file(file)
+  validate_file(file, limits~)
   let primary : Map[String, FileVocabulary] = Map([])
   let supplied : Map[String, Array[FileVocabulary]] = Map([])
   let languages = schema_key(file.root, ["LANGUAGE"], "LANG_ID")
   for i, source in [file] + resources {
     if i != 0 {
-      validate_file(source)
+      validate_file(source, limits~)
       guard source.root.name == "CV_RESOURCE" else {
         raise Invalid("expected external CV_RESOURCE")
       }
@@ -272,6 +318,20 @@ fn index_vocabularies(
 }
 
 ///|
+fn external_vocabulary(
+  index : VocabularyIndex,
+  cv : String,
+  label : String,
+) -> FileVocabulary raise EafError {
+  match index.supplied.get(cv) {
+    None => raise Invalid("\{label}: missing external CV resource")
+    Some([one]) if !one.external => one
+    Some([_]) => raise Invalid("\{label}: unresolved external CV resource")
+    Some(_) => raise Invalid("\{label}: ambiguous external vocabulary")
+  }
+}
+
+///|
 fn vocabulary_entry(
   index : VocabularyIndex,
   cv : String,
@@ -284,11 +344,7 @@ fn vocabulary_entry(
     Some(v) => v
   }
   let source = if declared.external {
-    match index.supplied.get(cv) {
-      None => raise Invalid("\{label}: missing external CV resource")
-      Some([one]) => one
-      Some(_) => raise Invalid("\{label}: ambiguous external vocabulary")
-    }
+    external_vocabulary(index, cv, label)
   } else {
     declared
   }
@@ -332,12 +388,26 @@ pub fn file_cv_value(
   language : String,
   resource~ : EafFile? = None,
 ) -> String raise EafError {
+  default_limits().file_cv_value(file, cv_id, entry_id, language, resource~)
+}
+
+///|
+/// `file_cv_value` with explicit limits for this operation and all nested checks.
+pub fn Limits::file_cv_value(
+  limits : Limits,
+  file : EafFile,
+  cv_id : String,
+  entry_id : String,
+  language : String,
+  resource~ : EafFile? = None,
+) -> String raise EafError {
   let index = index_vocabularies(
     file,
     match resource {
       Some(r) => [r]
       None => []
     },
+    limits,
   )
   let entry = vocabulary_entry(index, cv_id, entry_id, "lookup")
   entry_values(entry, Some(language), "CV_ID=\{cv_id} CVE_REF=\{entry_id}")[0]
@@ -352,7 +422,20 @@ pub fn file_select_cv(
   language : String,
   resource~ : EafFile? = None,
 ) -> EafFile raise EafError {
-  validate_file(file)
+  default_limits().file_select_cv(file, id, entry_id, language, resource~)
+}
+
+///|
+/// `file_select_cv` with explicit limits for this operation and all nested checks.
+pub fn Limits::file_select_cv(
+  limits : Limits,
+  file : EafFile,
+  id : String,
+  entry_id : String,
+  language : String,
+  resource~ : EafFile? = None,
+) -> EafFile raise EafError {
+  validate_file(file, limits~)
   let mut type_id : String? = None
   for tier in schema_select(file.root, ["TIER"]) {
     for wrapper in tier.children {
@@ -377,25 +460,8 @@ pub fn file_select_cv(
     Some(c) => c
     None => raise Invalid("tier has no CV binding")
   }
-  let value = file_cv_value(file, cv, entry_id, language, resource~)
-  let edited = file_set_value(file, id, value)
-  let root = file_map(edited.root, fn(e) {
-    if file_annotation(e) &&
-      attr(e.attributes, "ANNOTATION_ID").map(schema_token) == Some(id) {
-      {
-        ..e,
-        attributes: e.attributes.filter(fn(p) {
-          p.0 != "CVE_REF" && p.0 != "LANG_REF"
-        }) +
-        [("CVE_REF", entry_id), ("LANG_REF", language)],
-      }
-    } else {
-      e
-    }
-  })
-  let result = EafFile::{ root, }
-  validate_file(result)
-  result
+  let value = limits.file_cv_value(file, cv, entry_id, language, resource~)
+  update_annotation_value(file, id, value, Some((entry_id, language)), limits)
 }
 
 ///|
@@ -442,7 +508,17 @@ pub fn file_validate_vocabularies(
   file : EafFile,
   resources~ : Array[EafFile] = [],
 ) -> Unit raise EafError {
-  let index = index_vocabularies(file, resources)
+  default_limits().file_validate_vocabularies(file, resources~)
+}
+
+///|
+/// `file_validate_vocabularies` with explicit limits for this operation and all nested checks.
+pub fn Limits::file_validate_vocabularies(
+  limits : Limits,
+  file : EafFile,
+  resources~ : Array[EafFile] = [],
+) -> Unit raise EafError {
+  let index = index_vocabularies(file, resources, limits)
   let bindings : Map[String, String] = Map([])
   for t in schema_select(file.root, ["LINGUISTIC_TYPE"]) {
     if attr(t.attributes, "CONTROLLED_VOCABULARY_REF") is Some(cv) {
@@ -464,6 +540,13 @@ pub fn file_validate_vocabularies(
       guard index.primary.contains(name) else {
         raise Invalid("unknown link set CV_REF=\{name}")
       }
+    }
+  }
+  // Preserve detailed binding diagnostics above. Even when the last CVE_REF
+  // was detached, a declared external vocabulary still needs a unique source.
+  for cv, declared in index.primary {
+    if declared.external {
+      ignore(external_vocabulary(index, cv, "CV_ID=\{cv}"))
     }
   }
 }

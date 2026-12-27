@@ -1,6 +1,6 @@
 ///|
-/// XML 1.0 NCNames, including non-ASCII identifiers; colon is not an ID character.
-fn validate_xml_id(id : String) -> Unit raise EafError {
+/// Namespace prefixes follow XML 1.0 Fifth Edition, independently of XSD IDs.
+fn validate_xml_prefix(id : String) -> Unit raise EafError {
   let cs = id.to_array()
   guard !cs.is_empty() else { raise Invalid("empty XML ID") }
   for i, c in cs {

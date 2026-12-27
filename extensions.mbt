@@ -137,38 +137,642 @@ fn object_attrs(
 }
 
 ///|
-fn extra_attrs(n : XmlNode, names : Array[String]) -> Array[(String, String)] {
-  n.element.attributes
-  .filter(fn(a) { names.contains(a.name) })
-  .map(fn(a) { (a.name, graph_attribute(a.name, a.value)) })
+fn extra_attrs(n : Element, names : Array[String]) -> Array[(String, String)] {
+  n.attributes.filter(fn(a) { names.contains(a.0) })
 }
 
 ///|
-fn import_element(n : XmlNode, graph~ : Bool = false) -> Element {
+/// Copy before projecting, including metadata. Only a validated 3.0 tree
+/// may drop namespace declarations and schema-instance hints.
+fn graph_element(n : Element, validated : Bool) -> Element {
+  let attributes = []
+  for (key, value) in n.attributes {
+    if validated && (key == "xmlns" || key.contains(":")) {
+      continue
+    }
+    attributes.push((key, graph_attribute(key, value)))
+  }
   {
-    name: n.element.name,
-    attributes: n.element.attributes.map(fn(a) {
-      (a.name, if graph { graph_attribute(a.name, a.value) } else { a.value })
-    }),
-    text: n.text.to_string(),
-    children: n.children.map(fn(child) { import_element(child, graph~) }),
+    ..n,
+    attributes,
+    children: n.children.map(c => graph_element(c, validated)),
   }
 }
 
 ///|
-fn write_element(w : @xml.Writer, e : Element) -> Unit raise @xml.WriterError {
-  if e.text.is_empty() && e.children.is_empty() {
-    w.empty_element(e.name, e.attributes)
-    return
+/// The XML reader charges predefined (but not numeric) references against
+/// one expansion limit across attributes and text. Only spend it when the
+/// named form saves a unit. Each traversal gets a fresh allowance.
+const NAMED_UNITS : Int32 = 262_144
+
+///|
+fn write_reference(w : StringBuilder, c : Char, named : Ref[Int32]) -> Unit {
+  if c == '&' {
+    w.write_string("&#38;")
+  } else if named.val > 0 {
+    named.val -= 1
+    w.write_string(if c == '<' { "&lt;" } else { "&gt;" })
+  } else {
+    w.write_string(if c == '<' { "&#60;" } else { "&#62;" })
   }
-  w.start_element(e.name, e.attributes)
+}
+
+///|
+/// Choose the cheaper delimiter. Whitespace needs references to survive
+/// attribute normalization, but the unused quote and '>' can stay literal.
+fn write_attribute(
+  w : StringBuilder,
+  value : String,
+  named : Ref[Int32],
+) -> Unit {
+  let mut balance = 0
+  for c in value {
+    match c {
+      '"' => balance += 1
+      '\'' => balance -= 1
+      _ => ()
+    }
+  }
+  let quote = if balance > 0 { '\'' } else { '"' }
+  w.write_char(quote)
+  for c in value {
+    match c {
+      '&' | '<' => write_reference(w, c, named)
+      '\t' => w.write_string("&#9;")
+      '\n' => w.write_string("&#10;")
+      '\r' => w.write_string("&#13;")
+      '"' if quote == '"' => w.write_string("&#34;")
+      '\'' if quote == '\'' => w.write_string("&#39;")
+      _ => w.write_char(c)
+    }
+  }
+  w.write_char(quote)
+}
+
+///|
+/// A text run ends just before the '>' in a CDATA terminator, or at CR
+/// or end of text. CDATA costs 12 units and one event. The plain alternative
+/// costs extra events for references. Two adjacent plain runs must escape
+/// the intervening '>'; join is the extra event cost (-1 for no join).
+priv struct TextRun {
+  extra : Int32
+  refs : Int32
+  short : Int32
+  join : Int32
+  // Is the entire last literal "]]"? It can become "&#93;]" and merge
+  // with the next '>' instead of creating an extra event for "&gt;".
+  bracket : Bool
+  after_gt : Bool
+}
+
+///|
+priv enum TextMode {
+  Normal
+  MinEvents(Array[TextRun])
+  Compact(Array[Int32])
+}
+
+///|
+const TEXT_SCALE : Int32 = 4096
+
+///|
+/// Compute the cheapest suffix at a given price per extra event. Only the
+/// difference between following plain text and following CDATA matters.
+/// Prices guide the search on large inputs; they never spend the budget.
+fn text_profile(
+  runs : Array[TextRun],
+  price : Int32,
+  discount : Int32,
+) -> (Array[Int32], Array[Int32]) {
+  let profile = Array::make(runs.length() + 1, 0)
+  let mut delta = 0
+  for i = runs.length() - 1; i >= 0; i = i - 1 {
+    let r = runs[i]
+    // Four or more escapes cannot beat a single CDATA wrapper.
+    if r.refs >= 4 {
+      delta = 0
+      continue
+    }
+    let gain = (12 - 4 * r.refs) * TEXT_SCALE +
+      discount * r.short -
+      price * r.extra
+    let joined = if r.join < 0 {
+      gain
+    } else {
+      gain - (4 * TEXT_SCALE - discount) - price * r.join
+    }
+    let a = if r.bracket && delta < -(4 * TEXT_SCALE) {
+      -(4 * TEXT_SCALE)
+    } else {
+      delta
+    }
+    let b = if r.after_gt && a < -(4 * TEXT_SCALE) {
+      -(4 * TEXT_SCALE)
+    } else {
+      a
+    }
+    let first = gain + a
+    let second = joined + b
+    let ca = if first <= 0 { 0 } else if a == delta { 1 } else { 2 }
+    let cb = if second <= 0 { 0 } else if b == delta { 1 } else { 2 }
+    profile[i + 1] = ca + cb * 3
+    delta = (if second > 0 { second } else { 0 }) -
+      (if first > 0 { first } else { 0 })
+  }
+  let mut plain = false
+  let names = Array::make(runs.length() + 1, 0)
+  for i, r in runs {
+    let join = if plain && r.join >= 0 { r.join } else { 0 }
+    let choice = if plain { profile[i + 1] / 3 } else { profile[i + 1] % 3 }
+    names[i + 1] = names[i] +
+      (if choice > 0 {
+        r.short + (if plain && r.join >= 0 { 1 } else { 0 })
+      } else {
+        0
+      })
+    plain = choice == 1
+    profile[i + 1] = profile[i] + (if choice > 0 { r.extra + join } else { 0 })
+  }
+  (profile, names)
+}
+
+///|
+/// Interpolate the cumulative event counts of two tied encodings. This
+/// only positions the bounded search; the actual plan always uses whole
+/// XML events and charges each name against the real remaining allowance.
+fn blend_profile(
+  low : (Array[Int32], Array[Int32]),
+  high : (Array[Int32], Array[Int32]),
+  part : Int32,
+  total : Int32,
+) -> (Array[Int32], Array[Int32]) {
+  fn mix(a : Int32, b : Int32) -> Int32 {
+    a + ((b - a).to_int64() * part.to_int64() / total.to_int64()).to_int()
+  }
+  (
+    Array::makei(low.0.length(), i => mix(low.0[i], high.0[i])),
+    Array::makei(low.1.length(), i => mix(low.1[i], high.1[i])),
+  )
+}
+
+///|
+fn event_profile(
+  runs : Array[TextRun],
+  capacity : Int32,
+  discount : Int32,
+) -> (Array[Int32], Array[Int32]) {
+  let n = runs.length()
+  let mut high = text_profile(runs, 0, discount)
+  if high.0[n] <= capacity {
+    return high
+  }
+  let mut lo = 0
+  let mut hi = 13 * TEXT_SCALE
+  let mut low = text_profile(runs, hi, discount)
+  while lo + 1 < hi {
+    let mid = (lo + hi) / 2
+    let trial = text_profile(runs, mid, discount)
+    if trial.0[n] > capacity {
+      high = trial
+      lo = mid
+    } else {
+      low = trial
+      hi = mid
+    }
+  }
+  blend_profile(low, high, capacity - low.0[n], high.0[n] - low.0[n])
+}
+
+///|
+/// When the short-name allowance also binds, price its one-unit discount
+/// separately. A uniform discount based on the average number of escapes
+/// can steer every event into the wrong group of text runs.
+fn text_center(
+  runs : Array[TextRun],
+  capacity : Int32,
+  named : Int32,
+) -> (Array[Int32], Array[Int32]) {
+  let n = runs.length()
+  if named == 0 {
+    return event_profile(runs, capacity, 0)
+  }
+  let mut high = event_profile(runs, capacity, TEXT_SCALE)
+  if high.1[n] <= named {
+    return high
+  }
+  let mut low = event_profile(runs, capacity, 0)
+  if low.1[n] >= named {
+    return low
+  }
+  let mut lo = 0
+  let mut hi = TEXT_SCALE
+  while lo + 1 < hi {
+    let mid = (lo + hi) / 2
+    let trial = event_profile(runs, capacity, mid)
+    if trial.1[n] > named {
+      high = trial
+      hi = mid
+    } else {
+      low = trial
+      lo = mid
+    }
+  }
+  blend_profile(low, high, named - low.1[n], high.1[n] - low.1[n])
+}
+
+///|
+/// Fit whole events, not fractional savings/event. For each event count
+/// keep both possible preceding encodings. In particular, a cheap one-event
+/// escape must not preclude a better two-event choice later in the file.
+/// Bound scratch space for large inputs by following the two price profiles
+/// bracketing the budget, instead of a runs × event-limit matrix.
+fn allocate_runs(
+  runs : Array[TextRun],
+  spare : Int32,
+  named : Int32,
+) -> Array[Int32] {
+  let n = runs.length()
+  let capacity = if spare > 0 { spare } else { 0 }
+  if n == 0 {
+    return []
+  }
+  let mut demand = 0
+  for run in runs {
+    if run.refs < 4 {
+      demand += run.short + (if run.join >= 0 { 1 } else { 0 })
+    }
+  }
+  let (profile, predicted) = text_center(runs, capacity, named)
+  // A useful plain run can need at most three references and six extra
+  // events. Keep neighbouring whole choices on both sides of a price tie.
+  let scarce = named > 0 && demand > named
+  let radius = if scarce { 12 } else { 31 }
+  let width = if capacity < 2 * radius { capacity + 1 } else { 2 * radius + 1 }
+  fn start(center : Int32, limit : Int32, size : Int32) -> Int32 {
+    if center < size / 2 {
+      0
+    } else if center - size / 2 > limit - size + 1 {
+      limit - size + 1
+    } else {
+      center - size / 2
+    }
+  }
+  let base = profile.map(x => start(x, capacity, width))
+  // Keep rival name counts near the predicted use. A prefix that is
+  // shorter now may be worse once a later run needs those names. Bound
+  // additional traceback space independently of caller-provided limits.
+  let room = 8_000_000 / n / (2 * width)
+  let bins = if !scarce || room < 2 { 1 } else if room > 32 { 32 } else { room }
+  let lanes = if bins > named { named + 1 } else { bins }
+  let states = 2 * width * lanes
+  let trace = []
+  let mut best = Array::make(states, (-1, 0))
+  let mut next = best.copy()
+  best[0] = (0, named)
+  for i, r in runs {
+    let target = if !scarce || i + 1 == n || predicted[i + 1] > named {
+      named
+    } else {
+      predicted[i + 1]
+    }
+    let offset = start(target, named, lanes)
+    let back = FixedArray::make(states, (0).to_uint16())
+    trace.push(back)
+    for k in 0..<states {
+      next[k] = (-1, 0)
+    }
+    for k, (score, remaining) in best {
+      if score < 0 {
+        continue
+      }
+      let joined = k % 2 == 1 && r.join >= 0
+      // 0 = CDATA, 1 = literal with escapes, 2 = escape final bracket.
+      // Like CDATA, choice 2 breaks a potential terminator for the next run.
+      let choices = if r.refs >= 4 {
+        1
+      } else if r.bracket || (joined && r.after_gt) {
+        3
+      } else {
+        2
+      }
+      for choice in 0..<choices {
+        let plain = choice != 0
+        let extra = if plain {
+          r.extra + (if joined { r.join } else { 0 })
+        } else {
+          0
+        }
+        let dest = k / (2 * lanes) + base[i] + extra - base[i + 1]
+        if dest < 0 || dest >= width {
+          continue
+        }
+        let refs = r.short + (if joined { 1 } else { 0 })
+        let used = if !plain {
+          0
+        } else if remaining < refs {
+          remaining
+        } else {
+          refs
+        }
+        let gain = if plain {
+          12 - 4 * (r.refs + (if joined { 1 } else { 0 }) + choice / 2) + used
+        } else {
+          0
+        }
+        let pos = named - remaining + used - offset
+        let lane = if pos < 0 {
+          0
+        } else if pos >= lanes {
+          lanes - 1
+        } else {
+          pos
+        }
+        let idx = 2 * (dest * lanes + lane) + choice % 2
+        let value = score + gain
+        // At a band edge, favour savings that do not depend on taking
+        // names away from the suffix. Compare actual lengths on the last step.
+        let (prior, left) = next[idx]
+        let ahead = named - remaining + used - target
+        let before = named - left - target
+        let rank = value - (if ahead > 0 { ahead } else { 0 })
+        let old_rank = prior - (if before > 0 { before } else { 0 })
+        if rank > old_rank ||
+          (
+            rank == old_rank &&
+            (value > prior || (value == prior && remaining - used > left))
+          ) {
+          next[idx] = (value, remaining - used)
+          back[idx] = (k + choice / 2 * states).to_uint16()
+        }
+      }
+    }
+    let old = best
+    best = next
+    next = old
+  }
+  let mut last = 0
+  for k, result in best {
+    if result.0 > best[last].0 {
+      last = k
+    }
+  }
+  if best[last].0 < 0 {
+    return Array::make(n, 0)
+  }
+  let plan = []
+  for i = n - 1; i >= 0; i = i - 1 {
+    let prev = trace[i][last].to_int()
+    plan.push(if prev >= states { 2 } else { last % 2 })
+    last = prev % states
+  }
+  plan
+}
+
+///|
+/// CR needs a character reference to survive XML line normalization. Split
+/// before the final '>' of a CDATA terminator, never inside a Unicode scalar.
+fn write_text(
+  w : StringBuilder,
+  text : String,
+  mode : TextMode,
+  named : Ref[Int32],
+) -> Int32 {
+  let mut events = 0
+  let mut previous_plain = false
+  fn emit(
+    run : StringView,
+    special : Int32,
+    terminal : Bool,
+    after : Bool,
+  ) -> Bool {
+    if run.is_empty() {
+      return false
+    }
+    events += 1
+    let single = !terminal && special == 1 && run.length() == 1
+    if !terminal && !after && special >= 4 {
+      w.write_string("<![CDATA[")
+      w.write_stringview(run)
+      w.write_string("]]>")
+      return false
+    }
+    if !terminal && !after && special == 0 {
+      w.write_stringview(run)
+      return true
+    }
+    if single {
+      write_reference(w, if run == "<" { '<' } else { '&' }, named)
+      return true
+    }
+    let choice = match mode {
+      Normal =>
+        if !terminal &&
+          (
+            special == 0 ||
+            (
+              special == 1 &&
+              run.length() == text.length() &&
+              run.has_prefix("<!DOCTYPE")
+            )
+          ) {
+          1
+        } else {
+          0
+        }
+      MinEvents(runs) => {
+        let mut pieces = 0
+        let mut literal = false
+        let mut short = 0
+        for c in run {
+          if c == '&' || c == '<' {
+            pieces += 1
+            literal = false
+            if c == '<' {
+              short += 1
+            }
+          } else if !literal {
+            literal = true
+            pieces += 1
+          }
+        }
+        let join = if !after {
+          -1
+        } else if run.length() == 1 ||
+          run[1:].has_prefix("<") ||
+          run[1:].has_prefix("&") {
+          0
+        } else {
+          1
+        }
+        let bracket = terminal &&
+          (run == "]]" || run.has_suffix("&]]") || run.has_suffix("<]]"))
+        let after_gt = terminal && after && run == ">]]"
+        runs.push({
+          extra: pieces - 1,
+          refs: special,
+          short,
+          join,
+          bracket,
+          after_gt,
+        })
+        0
+      }
+      Compact(plan) => plan.pop().unwrap()
+    }
+    if choice != 0 {
+      let escape = previous_plain && after
+      if escape {
+        write_reference(w, '>', named)
+      }
+      let content = if choice == 2 { run[:run.length() - 2] } else { run }
+      let body = if escape { content[1:] } else { content }
+      let mut literal = false
+      for c in body {
+        if c == '<' || c == '&' {
+          write_reference(w, c, named)
+          events += 1
+          literal = false
+        } else {
+          w.write_char(c)
+          if !literal {
+            events += 1
+          }
+          literal = true
+        }
+      }
+      if choice == 2 {
+        w.write_string("&#93;]")
+        events += 1 // The closing ']' shares its literal with the next '>'.
+      }
+      if !escape {
+        events -= 1
+      }
+    } else {
+      w.write_string("<![CDATA[")
+      w.write_stringview(run)
+      w.write_string("]]>")
+    }
+    choice == 1
+  }
+  let mut start = 0
+  let mut pos = 0
+  let mut brackets = 0
+  let mut special = 0
+  let mut after = false
+  for ch in text {
+    if ch == '\r' || (ch == '>' && brackets >= 2) {
+      previous_plain = emit(text[start:pos], special, ch == '>', after)
+      after = ch == '>'
+      start = pos
+      special = 0
+      if ch == '\r' {
+        w.write_string("&#13;")
+        events += 1
+        start += 1
+      }
+    }
+    if ch == '&' || ch == '<' {
+      special += 1
+    }
+    brackets = if ch == ']' { brackets + 1 } else { 0 }
+    pos += if ch.to_int() > 0xffff { 2 } else { 1 }
+  }
+  ignore(emit(text[start:pos], special, false, after))
+  events
+}
+
+///|
+/// Only the graph writer adds these optional defaults. They can be inferred
+/// from the graph on read. Never strip attributes from the file model.
+fn graph_default(tag : String, key : String, value : String) -> Bool {
+  match (tag, key) {
+    (
+      "ANNOTATION_DOCUMENT",
+      "FORMAT"
+      | "xmlns:xsi"
+      | "xsi:noNamespaceSchemaLocation",
+    )
+    | ("HEADER", "TIME_UNITS")
+    | ("LINGUISTIC_TYPE", "TIME_ALIGNABLE") => true
+    ("MEDIA_DESCRIPTOR", "TIME_ORIGIN") => value == "0"
+    ("MEDIA_DESCRIPTOR", "RELATIVE_MEDIA_URL")
+    | ("TIER", "PARTICIPANT" | "ANNOTATOR") => value.is_empty()
+    _ => false
+  }
+}
+
+///|
+/// Both callers validate the complete model before entering this traversal.
+/// Names are checked by the EAF grammar; all values go through the encoders.
+fn write_element(
+  w : StringBuilder,
+  e : Element,
+  graph : Bool,
+  mode : TextMode,
+  named : Ref[Int32],
+) -> Int32 {
+  let paired = graph &&
+    mode is Normal &&
+    (match e.name {
+      "HEADER" | "TIME_ORDER" | "TIER" | "ANNOTATION_VALUE" | "PROPERTY" => true
+      _ => false
+    })
+  w.write_char('<')
+  w.write_string(e.name)
+  for (key, value) in e.attributes {
+    if graph && mode is Compact(_) && graph_default(e.name, key, value) {
+      continue
+    }
+    w.write_char(' ')
+    w.write_string(key)
+    w.write_char('=')
+    write_attribute(w, instance_scalar(key, value), named)
+  }
+  if !paired && e.text.is_empty() && e.children.is_empty() {
+    w.write_string("/>")
+    return 1
+  }
+  w.write_char('>')
+  let mut events = 2
   if !e.text.is_empty() {
-    w.text(e.text)
+    events += write_text(w, e.text, mode, named)
   }
   for child in e.children {
-    write_element(w, child)
+    events += write_element(w, child, graph, mode, named)
   }
-  w.end_element(e.name)
+  w.write_string("</")
+  w.write_string(e.name)
+  w.write_char('>')
+  events
+}
+
+///|
+/// Input limits are not output restrictions. Prefer a representation that
+/// can be read back under the same limits without relaxing either one.
+fn encode_root(
+  root : Element,
+  limits : Limits,
+  graph~ : Bool = false,
+) -> String {
+  fn render(mode : TextMode) -> (String, Int32, Int32) {
+    let named = Ref(NAMED_UNITS)
+    let w = StringBuilder()
+    let events = write_element(w, root, graph, mode, named) + 1 // EOF
+    (w.to_string(), events, named.val)
+  }
+  let (xml, events, _) = render(Normal)
+  if events <= limits.nodes && xml.length() <= limits.input_units {
+    return xml
+  }
+  // Count from a self-closing baseline before trading spare events for
+  // shorter text. A single document may be tight on both limits.
+  let runs = []
+  let (minimal, used, named) = render(MinEvents(runs))
+  if minimal.length() <= limits.input_units {
+    return minimal
+  }
+  let plan = allocate_runs(runs, limits.nodes - used, named)
+  render(Compact(plan)).0
 }
 
 ///|

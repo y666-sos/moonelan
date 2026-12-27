@@ -5,18 +5,27 @@ pub fn select_tiers(
   d : Document,
   tiers : Array[String],
 ) -> Document raise EafError {
-  validate(d)
-  let ix = graph_index(d, default_limits())
+  default_limits().select_tiers(d, tiers)
+}
+
+///|
+/// `select_tiers` with explicit limits for this operation and all nested checks.
+pub fn Limits::select_tiers(
+  limits : Limits,
+  d : Document,
+  tiers : Array[String],
+) -> Document raise EafError {
+  let ix = validated_graph(d, limits)
   let keep : Map[String, Bool] = Map([])
   for id in tiers {
     guard ix.tiers.contains(id) else { raise Invalid("unknown selected tier") }
     keep[id] = true
-    for ancestor in tier_ancestors(d, id) {
+    for ancestor in limits.tier_ancestors(d, id) {
       keep[ancestor] = true
     }
   }
   let result = snapshot(d)
-  compact(
+  limits.compact(
     prune_extension_owners({
       ..result,
       tiers: result.tiers.filter(fn(t) { keep.contains(t.id) }),
@@ -31,8 +40,17 @@ pub fn extract_roots(
   d : Document,
   roots : Array[String],
 ) -> Document raise EafError {
-  validate(d)
-  let ix = graph_index(d, default_limits())
+  default_limits().extract_roots(d, roots)
+}
+
+///|
+/// `extract_roots` with explicit limits for this operation and all nested checks.
+pub fn Limits::extract_roots(
+  limits : Limits,
+  d : Document,
+  roots : Array[String],
+) -> Document raise EafError {
+  let ix = validated_graph(d, limits)
   let keep : Map[String, Bool] = Map([])
   for id in roots {
     let (ti, _) = match ix.annotations.get(id) {
@@ -63,5 +81,5 @@ pub fn extract_roots(
       }),
     }
   }
-  compact(prune_extension_owners(result))
+  limits.compact(prune_extension_owners(result))
 }

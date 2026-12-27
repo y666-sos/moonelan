@@ -37,7 +37,17 @@ fn resolved_spans(
 ///|
 /// Resolve arbitrarily many symbolic levels without recursion.
 pub fn resolve(d : Document, id : String) -> Span raise EafError {
-  let ix = graph_index(d, default_limits())
+  default_limits().resolve(d, id)
+}
+
+///|
+/// `resolve` with explicit limits for this operation and all nested checks.
+pub fn Limits::resolve(
+  limits : Limits,
+  d : Document,
+  id : String,
+) -> Span raise EafError {
+  let ix = graph_index(d, limits)
   exact_span(d, ix, id)
 }
 
@@ -60,7 +70,17 @@ pub fn reference_path(
   d : Document,
   id : String,
 ) -> Array[String] raise EafError {
-  let ix = graph_index(d, default_limits())
+  default_limits().reference_path(d, id)
+}
+
+///|
+/// `reference_path` with explicit limits for this operation and all nested checks.
+pub fn Limits::reference_path(
+  limits : Limits,
+  d : Document,
+  id : String,
+) -> Array[String] raise EafError {
+  let ix = graph_index(d, limits)
   let path : Array[String] = []
   let mut cursor = id
   while true {
@@ -85,20 +105,55 @@ pub fn annotations_between(
   start : Int64,
   end : Int64,
 ) -> Array[Annotation] raise EafError {
+  default_limits().annotations_between(d, tier, start, end)
+}
+
+///|
+/// `annotations_between` with explicit limits for this operation and all nested checks.
+pub fn Limits::annotations_between(
+  limits : Limits,
+  d : Document,
+  tier : String,
+  start : Int64,
+  end : Int64,
+) -> Array[Annotation] raise EafError {
   guard start >= 0 && end > start else {
     raise Invalid("invalid query interval")
   }
-  let ix = graph_index(d, default_limits())
+  let ix = graph_index(d, limits)
   let i = match ix.tiers.get(tier) {
     Some(i) => i
     None => raise Invalid("unknown tier")
   }
-  // A draft on another tier must not block this tier's exact query.
+  // Walk only the symbolic path to its anchor tier. Structural coordinates
+  // suffice for ordering; only actual query results need exact milliseconds.
+  let path = [i]
+  let mut anchor = i
+  while !is_time_alignable(
+          ix.types.get(d.tiers[anchor].linguistic_type).unwrap(),
+        ) {
+    anchor = ix.tiers.get(d.tiers[anchor].parent.unwrap()).unwrap()
+    path.push(anchor)
+  }
+  let spans = structural_spans(d, ix)
+  let positions : Map[String, Int32] = Map([])
   let result = []
-  for a in d.tiers[i].annotations {
-    let s = exact_span(d, ix, annotation_id(a))
-    if s.start < end && start < s.end {
-      result.push(a)
+  while path.pop() is Some(ti) {
+    let t = d.tiers[ti]
+    let c = ix.types.get(t.linguistic_type).unwrap()
+    let mut pos = 0
+    for group in ordered_groups(t, c, spans, positions, Map([])) {
+      for a in group {
+        if ti == i {
+          let s = exact_span(d, ix, annotation_id(a))
+          if s.start < end && start < s.end {
+            result.push(a)
+          }
+        } else {
+          positions[annotation_id(a)] = pos
+          pos += 1
+        }
+      }
     }
   }
   result
@@ -110,7 +165,17 @@ pub fn tier_ancestors(
   d : Document,
   tier : String,
 ) -> Array[String] raise EafError {
-  let ix = graph_index(d, default_limits())
+  default_limits().tier_ancestors(d, tier)
+}
+
+///|
+/// `tier_ancestors` with explicit limits for this operation and all nested checks.
+pub fn Limits::tier_ancestors(
+  limits : Limits,
+  d : Document,
+  tier : String,
+) -> Array[String] raise EafError {
+  let ix = graph_index(d, limits)
   let result : Array[String] = []
   let mut cursor = tier
   while true {

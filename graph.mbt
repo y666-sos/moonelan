@@ -5,7 +5,6 @@ priv struct GraphIndex {
   times : Map[String, Int64?]
   annotations : Map[String, (Int32, Int32)]
   order : Array[Int32]
-  xml_ids : Map[String, Bool]
 }
 
 ///|
@@ -29,7 +28,6 @@ fn graph_index(d : Document, limits : Limits) -> GraphIndex raise EafError {
   validate_metadata(d)
   let xml_ids : Map[String, Bool] = Map([])
   // Only actual declarations and declarations required by a type own IDs.
-  // Optional writer defaults must not displace a real time, annotation or link.
   for t in d.types {
     if t.constraint != Independent {
       xml_ids[constraint_name(t.constraint)] = true
@@ -56,8 +54,9 @@ fn graph_index(d : Document, limits : Limits) -> GraphIndex raise EafError {
     guard !xml_ids.contains(s.id) else { raise Invalid("XML ID collision") }
     xml_ids[s.id] = true
     if s.milliseconds is Some(ms) {
-      guard ms >= 0L && ms <= 4294967295L else {
-        raise Invalid("negative time slot")
+      guard ms >= 0L else { raise Invalid("negative time slot") }
+      guard ms <= 4294967295L else {
+        raise Invalid("TIME_VALUE outside xsd:unsignedInt")
       }
     }
     guard !times.contains(s.id) else { raise Invalid("duplicate time slot") }
@@ -140,36 +139,45 @@ fn graph_index(d : Document, limits : Limits) -> GraphIndex raise EafError {
       }
     }
   }
-  // Kahn ordering avoids recursion and detects parent-tier cycles.
-  let order : Array[Int32] = []
-  let done : Map[String, Bool] = Map([])
-  let depths : Map[String, Int32] = Map([])
-  while order.length() < d.tiers.length() {
-    let before = order.length()
-    for i, t in d.tiers {
-      if done.contains(t.id) {
-        continue
+  // Walk each parent chain once, marking unfinished paths with -1. Emit
+  // tiers in a separate input-order pass so a parent encountered mid-scan
+  // cannot privilege later siblings over earlier ones.
+  let depths = Array::make(d.tiers.length(), 0)
+  let path : Array[Int32] = []
+  let levels : Array[Array[Int32]] = []
+  for i, _ in d.tiers {
+    let mut cursor = i
+    let mut depth = 0
+    while true {
+      guard depths[cursor] != -1 else { raise Invalid("cyclic tier hierarchy") }
+      if depths[cursor] > 0 {
+        depth = depths[cursor]
+        break
       }
-      let depth = match t.parent {
-        None => 1
-        Some(p) =>
-          match depths.get(p) {
-            Some(n) => n + 1
-            None => continue
-          }
+      depths[cursor] = -1
+      path.push(cursor)
+      match d.tiers[cursor].parent {
+        None => break
+        Some(id) => cursor = tiers.get(id).unwrap()
       }
+    }
+    while path.pop() is Some(ti) {
+      depth += 1
       guard depth <= limits.depth else {
         raise Budget("tier hierarchy too deep")
       }
-      done[t.id] = true
-      depths[t.id] = depth
-      order.push(i)
+      if depth > levels.length() {
+        levels.push([])
+      }
+      depths[ti] = depth
     }
-    guard order.length() > before else {
-      raise Invalid("cyclic tier hierarchy")
-    }
+    levels[depths[i] - 1].push(i)
   }
-  let ix = GraphIndex::{ tiers, types, times, annotations, order, xml_ids, }
+  let order : Array[Int32] = []
+  for peers in levels {
+    order.append(peers)
+  }
+  let ix = GraphIndex::{ tiers, types, times, annotations, order, }
   validate_extensions(d, ix, xml_ids, limits)
   ix
 }
@@ -190,6 +198,15 @@ pub fn validate_structure(
 ///|
 /// Deterministic parent-before-child tier order, preserving input order for peers.
 pub fn tier_order(d : Document) -> Array[String] raise EafError {
-  let ix = graph_index(d, default_limits())
+  default_limits().tier_order(d)
+}
+
+///|
+/// `tier_order` with explicit limits for this operation and all nested checks.
+pub fn Limits::tier_order(
+  limits : Limits,
+  d : Document,
+) -> Array[String] raise EafError {
+  let ix = graph_index(d, limits)
   ix.order.map(fn(i) { d.tiers[i].id })
 }

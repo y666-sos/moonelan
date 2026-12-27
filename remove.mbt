@@ -17,7 +17,16 @@ fn annotation_parents(
 ///|
 /// Remove unused times/types without renumbering surviving identities.
 pub fn compact(d : Document) -> Document raise EafError {
-  compact_graph(d, prune_types=true)
+  default_limits().compact(d)
+}
+
+///|
+/// `compact` with explicit limits for this operation and all nested checks.
+pub fn Limits::compact(
+  limits : Limits,
+  d : Document,
+) -> Document raise EafError {
+  compact_graph(d, prune_types=true, limits~)
 }
 
 ///|
@@ -53,8 +62,12 @@ fn retain_tied_anchors(
 }
 
 ///|
-fn compact_graph(d : Document, prune_types~ : Bool) -> Document raise EafError {
-  validate(d)
+fn compact_graph(
+  d : Document,
+  prune_types~ : Bool,
+  limits~ : Limits,
+) -> Document raise EafError {
+  validate(d, limits~)
   let times : Map[String, Bool] = Map([])
   let types : Map[String, Bool] = Map([])
   for t in d.tiers {
@@ -81,7 +94,7 @@ fn compact_graph(d : Document, prune_types~ : Bool) -> Document raise EafError {
       }),
     },
   }
-  validate(trimmed)
+  validate(trimmed, limits~)
   trimmed
 }
 
@@ -95,8 +108,18 @@ pub fn remove_annotation(
   id : String,
   cascade~ : Bool = false,
 ) -> Document raise EafError {
-  validate(d)
-  let ix = graph_index(d, default_limits())
+  default_limits().remove_annotation(d, id, cascade~)
+}
+
+///|
+/// `remove_annotation` with explicit limits for this operation and all nested checks.
+pub fn Limits::remove_annotation(
+  limits : Limits,
+  d : Document,
+  id : String,
+  cascade~ : Bool = false,
+) -> Document raise EafError {
+  let ix = validated_graph(d, limits)
   guard ix.annotations.contains(id) else { raise Invalid("unknown annotation") }
   let parents = annotation_parents(d, ix)
   let removed : Map[String, Bool] = Map([(id, true)])
@@ -132,14 +155,23 @@ pub fn remove_annotation(
     }
     result.tiers[ti] = { ..t, annotations: kept, }
   }
-  compact_graph(prune_extension_owners(result), prune_types=false)
+  compact_graph(prune_extension_owners(result), prune_types=false, limits~)
 }
 
 ///|
 /// Delete a tier and its complete dependent tier subtree.
 pub fn remove_tier(d : Document, tier : String) -> Document raise EafError {
-  validate(d)
-  let ix = graph_index(d, default_limits())
+  default_limits().remove_tier(d, tier)
+}
+
+///|
+/// `remove_tier` with explicit limits for this operation and all nested checks.
+pub fn Limits::remove_tier(
+  limits : Limits,
+  d : Document,
+  tier : String,
+) -> Document raise EafError {
+  let ix = validated_graph(d, limits)
   guard ix.tiers.contains(tier) else { raise Invalid("unknown tier") }
   let removed : Map[String, Bool] = Map([(tier, true)])
   for ti in ix.order {
@@ -151,7 +183,7 @@ pub fn remove_tier(d : Document, tier : String) -> Document raise EafError {
     }
   }
   let result = snapshot(d)
-  compact(
+  limits.compact(
     prune_extension_owners({
       ..result,
       tiers: result.tiers.filter(fn(t) { !removed.contains(t.id) }),

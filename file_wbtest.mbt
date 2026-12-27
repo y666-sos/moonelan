@@ -191,3 +191,35 @@ test "external vocabulary description is metadata, not locally resolved content"
   assert_true(write_file(edited).contains("CVE_REF="))
   assert_true(!write_file(f).contains("CVE_REF="))
 }
+
+///|
+test "file rename follows all XML IDREFs without rewriting string keys or text" {
+  // Some IDREF fields have no narrower keyref in the file schema. This
+  // document need not be eligible for the graph editor's stricter policy.
+  let template =
+    #|<ANNOTATION_DOCUMENT AUTHOR="a" DATE="2026-01-01T00:00:00Z" VERSION="3.0">
+    #|<HEADER/><TIME_ORDER><TIME_SLOT TIME_SLOT_ID="s"/><TIME_SLOT TIME_SLOT_ID="e"/></TIME_ORDER>
+    #|<TIER TIER_ID="a" LINGUISTIC_TYPE_REF="a" DEFAULT_LOCALE="TARGET" EXT_REF="TARGET">
+    #|<ANNOTATION><ALIGNABLE_ANNOTATION ANNOTATION_ID="TARGET" TIME_SLOT_REF1="s" TIME_SLOT_REF2="e" EXT_REF="s TARGET e TARGET" SVG_REF="a"><ANNOTATION_VALUE>a</ANNOTATION_VALUE></ALIGNABLE_ANNOTATION></ANNOTATION>
+    #|<ANNOTATION><REF_ANNOTATION ANNOTATION_ID="r" ANNOTATION_REF="TARGET" EXT_REF="s  e"><ANNOTATION_VALUE>a</ANNOTATION_VALUE></REF_ANNOTATION></ANNOTATION></TIER>
+    #|<LINGUISTIC_TYPE LINGUISTIC_TYPE_ID="a" CONSTRAINTS="TARGET" EXT_REF="TARGET"/>
+    #|<REF_LINK_SET LINK_SET_ID="links" EXT_REF="TARGET s" LANG_REF="TARGET" CV_REF="a">
+    #|<CROSS_REF_LINK REF_LINK_ID="x" REF1="TARGET" REF2="r" LANG_REF="TARGET" EXT_REF="TARGET"/>
+    #|<GROUP_REF_LINK REF_LINK_ID="g" REFS="TARGET x" LANG_REF="TARGET" EXT_REF="s TARGET"/></REF_LINK_SET>
+    #|</ANNOTATION_DOCUMENT>
+  let xml = template.replace_all(old="TARGET", new="a")
+  let f = parse_file(
+    xml
+    .replace(old="s a e a", new="s&#9;a  e&#13;a")
+    .replace(old="DEFAULT_LOCALE=\"a\"", new="DEFAULT_LOCALE=\" a \""),
+  )
+  let before = write_file(f)
+  let renamed = file_rename_annotation(f, "a", "new")
+  assert_eq(renamed, parse_file(template.replace_all(old="TARGET", new="new")))
+  assert_eq(
+    default_limits().file_rename_annotation(renamed, "new", "a"),
+    parse_file(xml),
+  )
+  assert_eq(write_file(f), before)
+  assert_eq(parse_file(write_file(renamed)), renamed)
+}

@@ -183,8 +183,18 @@ pub fn vocabulary_choices(
   tier : String,
   language : String,
 ) -> Array[VocabularyChoice] raise EafError {
-  validate(d)
-  let ix = graph_index(d, default_limits())
+  default_limits().vocabulary_choices(d, tier, language)
+}
+
+///|
+/// `vocabulary_choices` with explicit limits for this operation and all nested checks.
+pub fn Limits::vocabulary_choices(
+  limits : Limits,
+  d : Document,
+  tier : String,
+  language : String,
+) -> Array[VocabularyChoice] raise EafError {
+  let ix = validated_graph(d, limits)
   let ti = match ix.tiers.get(tier) {
     Some(i) => i
     None => raise Invalid("unknown tier")
@@ -207,15 +217,26 @@ pub fn set_controlled_value(
   entry : String,
   language : String,
 ) -> Document raise EafError {
-  validate(d)
-  let ix = graph_index(d, default_limits())
+  default_limits().set_controlled_value(d, id, entry, language)
+}
+
+///|
+/// `set_controlled_value` with explicit limits for this operation and all nested checks.
+pub fn Limits::set_controlled_value(
+  limits : Limits,
+  d : Document,
+  id : String,
+  entry : String,
+  language : String,
+) -> Document raise EafError {
+  let ix = validated_graph(d, limits)
   let (ti, ai) = match ix.annotations.get(id) {
     Some(pair) => pair
     None => raise Invalid("unknown annotation")
   }
-  let selected = vocabulary_choices(d, d.tiers[ti].id, language).filter(fn(c) {
-    c.entry_id == entry
-  })
+  let selected = limits
+    .vocabulary_choices(d, d.tiers[ti].id, language)
+    .filter(fn(c) { c.entry_id == entry })
   guard selected.length() == 1 else {
     raise Invalid("unknown vocabulary entry/language")
   }
@@ -226,21 +247,56 @@ pub fn set_controlled_value(
     Reference(aid, target, previous, _) =>
       Reference(aid, target, previous, value)
   }
-  let attrs = object_attrs(result.extensions.annotation_attributes, id).filter(fn(
-    a,
-  ) {
-    a.0 != "CVE_REF" && a.0 != "LANG_REF"
-  })
-  attrs.push(("CVE_REF", entry))
-  attrs.push(("LANG_REF", language))
-  let metadata = result.extensions.annotation_attributes.filter(fn(x) {
-    x.id != id
-  })
-  metadata.push({ id, values: attrs, })
-  let result = {
-    ..result,
-    extensions: { ..result.extensions, annotation_attributes: metadata, },
+  let metadata = result.extensions.annotation_attributes
+  let mut pos = metadata.length()
+  for i, x in metadata {
+    if x.id == id {
+      pos = i
+      break
+    }
   }
-  validate(result)
+  if pos != metadata.length() {
+    metadata[pos] = {
+      id,
+      values: bound_attrs(metadata[pos].values, entry, language),
+    }
+  } else {
+    pos = 0
+    while pos < metadata.length() {
+      let x = metadata[pos]
+      let (tier, annotation) = ix.annotations.get(x.id).unwrap()
+      if tier > ti || (tier == ti && annotation > ai) {
+        break
+      }
+      pos += 1
+    }
+    metadata.insert(pos, { id, values: bound_attrs([], entry, language), })
+  }
+  validate(result, limits~)
   result
+}
+
+///|
+/// A no-op selection must not shuffle existing attributes or make an
+/// unchanged object compare unequal. Keep unrelated attributes verbatim.
+fn bound_attrs(
+  attrs : Array[(String, String)],
+  entry : String,
+  language : String,
+) -> Array[(String, String)] {
+  let values = attrs.copy()
+  for (key, value) in [("CVE_REF", entry), ("LANG_REF", language)] {
+    let mut found = false
+    for i, a in values {
+      if a.0 == key {
+        values[i] = (key, value)
+        found = true
+        break
+      }
+    }
+    if !found {
+      values.push((key, value))
+    }
+  }
+  values
 }

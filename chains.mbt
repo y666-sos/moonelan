@@ -115,8 +115,18 @@ pub fn children(
   tier : String,
   parent : String,
 ) -> Array[Annotation] raise EafError {
-  validate(d)
-  let ix = graph_index(d, default_limits())
+  default_limits().children(d, tier, parent)
+}
+
+///|
+/// `children` with explicit limits for this operation and all nested checks.
+pub fn Limits::children(
+  limits : Limits,
+  d : Document,
+  tier : String,
+  parent : String,
+) -> Array[Annotation] raise EafError {
+  let ix = validated_graph(d, limits)
   let ti = match ix.tiers.get(tier) {
     Some(i) => i
     None => raise Invalid("unknown tier")

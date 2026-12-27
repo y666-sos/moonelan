@@ -66,3 +66,6 @@ jobs:
           python scripts/verify_interop.py --target ${{ matrix.target }}
           python scripts/verify_compatibility.py --target ${{ matrix.target }}
           python scripts/verify_conformance.py --target ${{ matrix.target }}
+      - name: Reject deliberately corrupted oracle inputs
+        if: matrix.target == 'wasm-gc'
+        run: python scripts/test_oracles.py

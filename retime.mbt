@@ -8,7 +8,19 @@ pub fn resample(
   denominator : Int32,
   offset~ : Int64 = 0,
 ) -> Document raise EafError {
-  validate(d)
+  default_limits().resample(d, numerator, denominator, offset~)
+}
+
+///|
+/// `resample` with explicit limits for this operation and all nested checks.
+pub fn Limits::resample(
+  limits : Limits,
+  d : Document,
+  numerator : Int32,
+  denominator : Int32,
+  offset~ : Int64 = 0,
+) -> Document raise EafError {
+  validate(d, limits~)
   guard numerator > 0 && denominator > 0 else {
     raise Invalid("time scale must be positive")
   }
@@ -28,7 +40,7 @@ pub fn resample(
     }
     result.times[i] = { ..s, milliseconds: Some(value), }
   }
-  validate(result)
+  validate(result, limits~)
   result
 }
 
@@ -39,8 +51,17 @@ pub fn retime(
   d : Document,
   changes : Array[TimeSlot],
 ) -> Document raise EafError {
-  validate(d)
-  let ix = graph_index(d, default_limits())
+  default_limits().retime(d, changes)
+}
+
+///|
+/// `retime` with explicit limits for this operation and all nested checks.
+pub fn Limits::retime(
+  limits : Limits,
+  d : Document,
+  changes : Array[TimeSlot],
+) -> Document raise EafError {
+  let ix = validated_graph(d, limits)
   let updates : Map[String, Int64?] = Map([])
   for s in changes {
     guard ix.times.contains(s.id) else { raise Invalid("unknown time slot") }
@@ -48,11 +69,17 @@ pub fn retime(
     updates[s.id] = s.milliseconds
   }
   let result = snapshot(d)
+  let result = if !d.times.any(s => s.milliseconds == None) &&
+    changes.any(s => s.milliseconds == None) {
+    { ..result, times: chronological(result.times), }
+  } else {
+    result
+  }
   for i, s in result.times {
     if updates.get(s.id) is Some(value) {
       result.times[i] = { ..s, milliseconds: value, }
     }
   }
-  validate(result)
+  validate(result, limits~)
   result
 }

@@ -4,11 +4,13 @@ MoonELAN is an original MIT-licensed implementation by y666-sos. No upstream imp
 
 | Source | License / status | Actual use |
 | --- | --- | --- |
-| [Milky2018/xml 0.6.1](https://mooncakes.io/docs/Milky2018/xml) / [source](https://github.com/moonbit-community/xml-mbt) | Apache-2.0, copyright 2025 International Digital Economy Academy | Runtime dependency for XML reading, escaping and writing; downloaded by Moon, not vendored |
+| [Milky2018/xml 0.6.1](https://mooncakes.io/docs/Milky2018/xml) / [source](https://github.com/moonbit-community/xml-mbt) | Apache-2.0, copyright 2025 International Digital Economy Academy | Runtime dependency for XML reading and escaping; the validated EAF serializer handles attribute delimiters and CDATA; downloaded by Moon, not vendored |
 | [pympi-ling 1.70.2](https://github.com/dopefishh/pympi) | MIT, copyright 2015 Mart Lubbers | Independent Python reader and behavior reference; test dependency, no copied implementation |
 | [lxml 6.0.2](https://github.com/lxml/lxml/tree/lxml-6.0.2) | BSD-3-Clause, copyright 2004 Infrae, with component exceptions listed in the distribution's LICENSES.txt | Independent XML parsing and XSD validation only; no Python package or binary bundled |
 | [ELAN](https://archive.mpi.nl/tla/elan) | Upstream application and EAF format specification | Hierarchical annotation model and four stereotypes; no application code copied |
 | [EAF 2.8/3.0 XSD mirror](https://github.com/chschenk/ELAN/tree/4e9eb6e0e70e549471816ee30096138ce166a7c3/src/main/resources/mpi/eudico/resources) | Third-party upstream validation material | Downloaded during independent checks into ignored build cache; pinned by commit and SHA-256; not redistributed |
+
+The non-ASCII character boundaries in `xml_id.mbt` describe the XML 1.0 ID repertoire accepted by the interoperability validator. They were measured with synthetic `xs:ID` values against lxml/libxml2, independently of any EAF schema or upstream source code. XML namespace prefixes use the broader XML 1.0 Fifth Edition rules.
 
 `examples/fixture` and all test inputs are original synthetic data. Names such as speaker_A describe synthetic participants. No recording is bundled or fetched.
 

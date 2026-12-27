@@ -5,9 +5,19 @@ pub fn rename_annotation(
   old : String,
   name : String,
 ) -> Document raise EafError {
-  validate(d)
+  default_limits().rename_annotation(d, old, name)
+}
+
+///|
+/// `rename_annotation` with explicit limits for this operation and all nested checks.
+pub fn Limits::rename_annotation(
+  limits : Limits,
+  d : Document,
+  old : String,
+  name : String,
+) -> Document raise EafError {
+  let ix = validated_graph(d, limits)
   validate_identifier(name)
-  let ix = graph_index(d, default_limits())
   guard ix.annotations.contains(old) else {
     raise Invalid("unknown annotation")
   }
@@ -39,7 +49,7 @@ pub fn rename_annotation(
     }
   }
   let result = rename_extension_identity(result, old, name, annotation=true)
-  validate(result)
+  validate(result, limits~)
   result
 }
 
@@ -50,9 +60,19 @@ pub fn rename_tier(
   old : String,
   name : String,
 ) -> Document raise EafError {
-  validate(d)
+  default_limits().rename_tier(d, old, name)
+}
+
+///|
+/// `rename_tier` with explicit limits for this operation and all nested checks.
+pub fn Limits::rename_tier(
+  limits : Limits,
+  d : Document,
+  old : String,
+  name : String,
+) -> Document raise EafError {
+  let ix = validated_graph(d, limits)
   validate_identifier(name)
-  let ix = graph_index(d, default_limits())
   guard ix.tiers.contains(old) else { raise Invalid("unknown tier") }
   guard old == name || !ix.tiers.contains(name) else {
     raise Invalid("tier name collision")
@@ -74,7 +94,7 @@ pub fn rename_tier(
     }
   }
   let result = rename_extension_identity(result, old, name, annotation=false)
-  validate(result)
+  validate(result, limits~)
   result
 }
 
@@ -85,8 +105,18 @@ pub fn set_value(
   id : String,
   value : String,
 ) -> Document raise EafError {
-  validate(d)
-  let ix = graph_index(d, default_limits())
+  default_limits().set_value(d, id, value)
+}
+
+///|
+/// `set_value` with explicit limits for this operation and all nested checks.
+pub fn Limits::set_value(
+  limits : Limits,
+  d : Document,
+  id : String,
+  value : String,
+) -> Document raise EafError {
+  let ix = validated_graph(d, limits)
   let (ti, ai) = match ix.annotations.get(id) {
     Some(p) => p
     None => raise Invalid("unknown annotation")
@@ -97,6 +127,6 @@ pub fn set_value(
     Reference(id, target, previous, _) => Reference(id, target, previous, value)
   }
   let result = detach_changed_external_values(d, result, ix, ti)
-  validate(result)
+  validate(result, limits~)
   result
 }

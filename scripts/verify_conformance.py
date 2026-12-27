@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 from lxml import etree as E
 from pympi import Eaf
-from verify_interop import load_schemas
+from verify_interop import example_xml, load_schemas, semantic
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = '''<ANNOTATION_DOCUMENT AUTHOR="甲 &amp; 乙" DATE="2026-11-27T24:00:00.000+14:00" VERSION="3.0" FORMAT="3.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://example.org/eaf.xsd">
@@ -37,10 +37,6 @@ ECV = '''<CV_RESOURCE DATE="-0004-02-29T00:00:00Z" AUTHOR="作者" VERSION="0.2"
 
 def xml(root): return E.tostring(root, encoding='unicode')
 def parsed(text): return E.fromstring(text.encode('utf8'))
-def semantic(e):
-    # Element-only indentation isn't EAF data, simple content whitespace IS.
-    return (e.tag, sorted(e.attrib.items()), (e.text or '') if not len(e) else '', [semantic(c) for c in e])
-
 def build_cases(schema):
     valid=[('all-fields', BASE), ('external-resource', ECV), ('minimal','<ANNOTATION_DOCUMENT AUTHOR="" DATE="2000-01-01T00:00:00" VERSION="3.0"><HEADER/><TIME_ORDER/></ANNOTATION_DOCUMENT>'), ('minimal-resource','<CV_RESOURCE><CONTROLLED_VOCABULARY CV_ID=""/></CV_RESOURCE>')]
     invalid=[]
@@ -196,6 +192,34 @@ def build_cases(schema):
         'strict_time_cases':len(strict),'strict_time_accepted_by_reader':reader_accepted,
         'element_declarations':len(elements),'attribute_declarations':len(covered),'covered_attributes':[t+'@'+a for t,a in sorted(covered)]}
 
+def check_snapshots(schema, snapshots):
+    # The caller serializes the actual retained objects after the entire edit
+    # chain, including the failing rename. Derive each expected delta in lxml.
+    expected = parsed(BASE)
+
+    def compare(text, root, label):
+        actual = parsed(text.strip())
+        schema.assertValid(actual)
+        assert semantic(actual) == semantic(root), label
+
+    source, renamed, selected, final, resource = snapshots
+    compare(source, expected, "source mutated")
+    compare(resource, parsed(ECV), "external resource mutated")
+    ann = expected.find('.//ALIGNABLE_ANNOTATION')
+    ann.set('ANNOTATION_ID', 'changed1')
+    for ref in expected.findall('.//REF_ANNOTATION'):
+        ref.set('ANNOTATION_REF', 'changed1')
+    expected.find('.//CROSS_REF_LINK').set('REF1', 'changed1')
+    expected.find('.//GROUP_REF_LINK').set('REFS', 'cross changed1 r2')
+    compare(renamed, expected, "rename delta")
+    ann.set('CVE_REF', 'verb')
+    ann.set('LANG_REF', 'eng')
+    ann.find('ANNOTATION_VALUE').text = 'verb'
+    compare(selected, expected, "vocabulary delta")
+    expected.find(".//TIME_SLOT[@TIME_SLOT_ID='未对齐3']").set('TIME_VALUE', '4294967295')
+    compare(final, expected, "time delta or failed rename mutated its input")
+
+
 def run(target):
     schema=load_schemas(ROOT/'_build/oracle-schemas')['3.0']
     valid,invalid,coverage=build_cases(schema)
@@ -212,26 +236,31 @@ def run(target):
         for name,text in invalid:
             source+=['  try @eaf.parse_file('+q(text)+') catch { _ => println("REJECT") } noraise { _ => abort('+q('accepted invalid '+name)+') }']
         # Mutations are checked by the independent XML reader, not by the same library.
-        source+=['  let f = @eaf.parse_file('+q(BASE)+')',
-                 '  @eaf.file_validate_vocabularies(f)',
-                 '  let f = @eaf.file_rename_annotation(f, "根1", "changed1")',
-                 '  let f = @eaf.file_select_cv(f, "changed1", "verb", "eng")',
-                 '  let f = @eaf.file_set_time(f, "未对齐3", Some(4294967295L))',
-                 '  @eaf.file_validate_vocabularies(f)',
-                 '  println(@eaf.write_file(f)); println("CASE_END")',
+        source+=['  let original = @eaf.parse_file('+q(BASE)+')',
                  '  let ext = @eaf.parse_file('+q(ECV)+')',
+                 '  try @eaf.file_validate_vocabularies(original) catch { _ => () } noraise { _ => abort("accepted unbound external declaration without resource") }',
+                 '  @eaf.file_validate_vocabularies(original, resources=[ext])',
+                 '  let renamed = @eaf.file_rename_annotation(original, "根1", "changed1")',
+                 '  let selected = @eaf.file_select_cv(renamed, "changed1", "verb", "eng")',
+                 '  let f = @eaf.file_set_time(selected, "未对齐3", Some(4294967295L))',
+                 '  @eaf.file_validate_vocabularies(f, resources=[ext])',
+                 '  println(@eaf.write_file(f)); println("CASE_END")',
                  '  println(@eaf.file_cv_value(f, "external", "remote", "zho", resource=Some(ext)))',
                  '  try @eaf.file_cv_value(f, "external", "remote", "zho") catch { _ => println("UNRESOLVED") } noraise { _ => abort("unresolved external CV fabricated") }',
                  '  try @eaf.file_rename_annotation(f, "changed1", "r1") catch { _ => println("COLLISION") } noraise { _ => abort("duplicate ID accepted") }',
-                 '  println(@eaf.write_file(@eaf.parse_file('+q(BASE)+'))); println("CASE_END")','}']
+                 '  println(@eaf.write_file(original)); println("CASE_END")',
+                 '  println(@eaf.write_file(renamed)); println("CASE_END")',
+                 '  println(@eaf.write_file(selected)); println("CASE_END")',
+                 '  println(@eaf.write_file(f)); println("CASE_END")',
+                 '  println(@eaf.write_file(ext)); println("CASE_END")','}']
         (runner/'main.mbt').write_text('\n'.join(source),encoding='utf8')
         result=subprocess.run(['moon','run','examples/conformance_batch','--target',target],cwd=ROOT,capture_output=True,text=True,encoding='utf8',check=True)
-        output=result.stdout; blocks=output.split('CASE_END\n'); assert len(blocks)==len(valid)+3,len(blocks)
-        for (name,text),actual in zip(valid,blocks):
+        output=result.stdout; blocks=output.split('CASE_END\n'); assert len(blocks)==len(valid)+7 and not blocks[-1],len(blocks)
+        for (name,text),actual in zip(valid,blocks[:len(valid)],strict=True):
             r=parsed(actual.strip());schema.assertValid(r)
             assert semantic(r)==semantic(parsed(text)),name
-        tail=blocks[len(valid)]; assert tail.count('REJECT\n')==len(invalid)
-        edited=parsed(tail.replace('REJECT\n','').strip());schema.assertValid(edited)
+        tail=blocks[len(valid)]; rejects='REJECT\n'*len(invalid); assert tail.startswith(rejects)
+        edited=parsed(tail[len(rejects):].strip());schema.assertValid(edited)
         a=edited.find('.//ALIGNABLE_ANNOTATION');assert a.get('ANNOTATION_ID')=='changed1'
         assert a.get('CVE_REF')=='verb' and a.get('LANG_REF')=='eng' and a.findtext('ANNOTATION_VALUE')=='verb'
         assert edited.find('.//CROSS_REF_LINK').get('REF1')=='changed1'
@@ -240,10 +269,19 @@ def run(target):
         assert edited.find(".//TIME_SLOT[@TIME_SLOT_ID='未对齐3']").get('TIME_VALUE')=='4294967295'
         assert edited.find('CONSTRAINT').get('DESCRIPTION')=='按原文保留 & 不替换'
         last=blocks[len(valid)+1];assert last.startswith('远程\nUNRESOLVED\nCOLLISION\n')
-        original=parsed(last.split('\n',3)[3].strip());assert semantic(original)==semantic(parsed(BASE))
+        snapshots = [last.split('\n', 3)[3], *blocks[len(valid)+2:-1]]
+        check_snapshots(schema, snapshots)
+        assert semantic(edited) == semantic(parsed(snapshots[3].strip())), 'collision changed document'
         workflow=subprocess.run(['moon','run','examples/conformance','--target',target],cwd=ROOT,capture_output=True,text=True,encoding='utf8',check=True).stdout
         doc,ecv=workflow.split('EAF30_WORKFLOW_END\n')
         saved=parsed(doc.strip()); schema.assertValid(saved); schema.assertValid(parsed(ecv.strip()))
+        expected = example_xml('conformance')
+        expected.find(".//TIME_SLOT[@TIME_SLOT_ID='s1']").set('TIME_VALUE', '2147483648')
+        ann = expected.find('.//ALIGNABLE_ANNOTATION')
+        ann.attrib.update({'ANNOTATION_ID': 'utterance_1', 'CVE_REF': 'noun', 'LANG_REF': 'eng'})
+        ann.find('ANNOTATION_VALUE').text = 'noun'
+        assert semantic(saved) == semantic(expected)
+        assert semantic(parsed(ecv.strip())) == semantic(example_xml('conformance', 'resource'))
         for i,text in enumerate([BASE,xml(edited),doc.strip()]):
             path=ROOT/'_build'/('eaf30-reader-'+str(i)+'.eaf');path.write_text(text,encoding='utf8')
             independent=Eaf(str(path))

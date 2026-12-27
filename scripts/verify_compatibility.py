@@ -1,52 +1,60 @@
 """Schema + independent reader checks for optional timing and multilingual CVs."""
 import argparse
-import csv
-import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 from lxml import etree
 from pympi import Eaf
-from verify_interop import load_schemas
+from verify_interop import (example_xml, expected_row, graph_defaults, load_schemas,
+                            semantic, split_case, verify_rows)
+
+
+def expected_compatibility(version, language, times):
+    root = example_xml("compatibility", "fixture")
+    graph_defaults(root, version)
+    if version == "2.8":
+        root.remove(root.find("REF_LINK_SET"))
+    else:
+        root.find("REF_LINK_SET/CROSS_REF_LINK").set("REF1", "utterance1")
+    for slot, value in zip(root.findall("TIME_ORDER/TIME_SLOT"), times, strict=True):
+        if value is None:
+            slot.attrib.pop("TIME_VALUE", None)
+        else:
+            slot.set("TIME_VALUE", str(value))
+    root.find("LINGUISTIC_TYPE").set("TIME_ALIGNABLE", "true")
+    root.find(".//ALIGNABLE_ANNOTATION").set("ANNOTATION_ID", "utterance1")
+    tag = root.find(".//REF_ANNOTATION")
+    tag.set("CVE_REF", "verb")
+    tag.set("LANG_REF", language)
+    entry = root.find(".//CV_ENTRY_ML[@CVE_ID='verb']")
+    tag.find("ANNOTATION_VALUE").text = entry.findtext(f"CVE_VALUE[@LANG_REF='{language}']")
+    return root
 
 
 def verify(block, index, schemas, directory):
-    text, rest = block.lstrip("\r\n").split("MOONELAN_XML_END\n", 1)
-    dataset, csv_text = rest.split("MOONELAN_JSON_END\n", 1)
+    text, data, csv_text = split_case(block)
     root = etree.fromstring(text.encode("utf8"))
-    schemas[root.get("VERSION")].assertValid(root)
+    version = ["2.8", "3.0"][index // 8]
+    assert root.get("VERSION") == root.get("FORMAT") == version
+    schemas[version].assertValid(root)
     path = directory / (str(index) + ".eaf")
-    path.write_text(text, encoding="utf8")
+    path.write_bytes(text.encode("utf8"))
     independent = Eaf(str(path))
     language = ["zho", "eng"][index % 2]
     mode = (index // 2) % 4
-    expected = {
-        "utterance1": (0 if mode < 2 else None, 1000 if mode < 3 else None),
-        "w1": (0 if mode < 2 else None, 400 if mode == 0 else None),
-        "w2": (400 if mode == 0 else None, 1000 if mode < 3 else None),
-        "p1": (0 if mode < 2 else None, 400 if mode == 0 else None),
-    }
-    data = json.loads(dataset)
-    assert data["schema"] == "moonelan.corpus.v2"
-    assert len(data["rows"]) == 4
-    csv_rows = list(csv.DictReader(io.StringIO(csv_text, newline="")))
-    for row, csv_row in zip(data["rows"], csv_rows):
-        lo, hi = expected[row["id"]]
-        assert (row["start_ms"], row["end_ms"]) == (lo, hi)
-        assert csv_row["start_ms"] == ("" if lo is None else str(lo))
-        assert csv_row["end_ms"] == ("" if hi is None else str(hi))
-        assert row["path"][-1] == row["id"]
-        assert row["root"] == "utterance1"
-        assert row["value"] == csv_row["value"]
-        align, refs, _, _ = independent.tiers[row["tier"]]
-        if row["id"] in align:
-            start, end, value, _ = align[row["id"]]
-            assert (independent.timeslots[start], independent.timeslots[end]) == (lo, hi)
-        else:
-            target, value, _, _ = refs[row["id"]]
-            assert row["parent"] == target
-        assert row["value"] == value
+    lo = 0 if mode < 2 else None
+    mid = 400 if mode == 0 else None
+    hi = 1000 if mode < 3 else None
+    assert semantic(root) == semantic(expected_compatibility(version, language, (lo, mid, hi))), index
+    root_id = "utterance1"
+    expected = [
+        expected_row("speech tier", [root_id], (lo, hi), "你好"),
+        expected_row("words", [root_id, "w1"], (lo, mid), "你"),
+        expected_row("words", [root_id, "w2"], (mid, hi), "好", 1),
+        expected_row("pos", [root_id, "w1", "p1"], (lo, mid), "动词" if language == "zho" else "verb"),
+    ]
+    count = verify_rows(independent, data, csv_text, expected, {"speech tier", "words"})
     cv = independent.controlled_vocabularies["POS"]
     assert len(cv[1]) == 2
     assert set(independent.languages) == {"zho", "eng"}
@@ -58,7 +66,7 @@ def verify(block, index, schemas, directory):
     assert tag.findtext("ANNOTATION_VALUE") == ("动词" if language == "zho" else "verb")
     if root.get("VERSION") == "3.0":
         assert root.find(".//CROSS_REF_LINK").get("REF1") == "utterance1"
-    return len(data["rows"])
+    return count
 
 
 def main():
@@ -67,14 +75,22 @@ def main():
     parser.add_argument("--schema-dir", type=Path, default=Path("_build/oracle-schemas"))
     args = parser.parse_args()
     schemas = load_schemas(args.schema_dir)
-    output = subprocess.check_output(["moon", "run", "examples/compatibility", "--target", args.target], encoding="utf8")
+    output = subprocess.check_output(["moon", "run", "examples/compatibility", "--target", args.target]).decode("utf8")
     cases = output.split("MOONELAN_CASE_END")
     assert len(cases) == 17 and not cases[-1].strip()
     with tempfile.TemporaryDirectory(prefix="moonelan-compatibility-") as temp:
         count = sum(verify(block, i, schemas, Path(temp)) for i, block in enumerate(cases[:-1]))
-    foreign_xml = subprocess.check_output(["moon", "run", "examples/foreign", "--target", args.target], encoding="utf8")
+    foreign_xml = subprocess.check_output(["moon", "run", "examples/foreign", "--target", args.target]).decode("utf8")
     foreign_root = etree.fromstring(foreign_xml.encode("utf8"))
     schemas["3.0"].assertValid(foreign_root)
+    schemas["2.8"].assertValid(foreign_root)
+    expected = example_xml("foreign")
+    graph_defaults(expected, "2.8")
+    ann = expected.find(".//ALIGNABLE_ANNOTATION")
+    ann.set("CVE_REF", "done")
+    ann.set("LANG_REF", "zho")
+    ann.find("ANNOTATION_VALUE").text = "完成"
+    assert semantic(foreign_root) == semantic(expected)
     assert "TIME_VALUE" not in foreign_root.find("TIME_ORDER/TIME_SLOT").attrib
     assert foreign_root.find(".//ANNOTATION_VALUE").text == "完成"
     assert foreign_root.find(".//ALIGNABLE_ANNOTATION").get("CVE_REF") == "done"

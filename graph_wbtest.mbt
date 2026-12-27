@@ -61,3 +61,22 @@ test "graph limits and missing slots fail without panics" {
     _ => fail("budget")
   }
 }
+
+///|
+test "time slot diagnostics distinguish overflow from a negative input" {
+  let source = sample_document()
+  for
+    (ms, reason) in [
+      (-1L, "negative time slot"),
+      (4294967296L, "TIME_VALUE outside xsd:unsignedInt"),
+      (9223372036854775807L, "TIME_VALUE outside xsd:unsignedInt"),
+    ] {
+    try retime(source, [{ id: "ts0", milliseconds: Some(ms), }]) catch {
+      Invalid(message) => assert_eq(message, reason)
+      _ => fail("wrong error category")
+    } noraise {
+      _ => fail("invalid time accepted")
+    }
+    assert_eq(source, sample_document())
+  }
+}

@@ -119,7 +119,7 @@ test "external CV metadata is preserved and offline resolution is explicit" {
         e.name != "CONTROLLED_VOCABULARY"
       }) +
       [
-        import_element(xml_tree(cv, default_limits())),
+        xml_tree(cv, default_limits()),
         {
           name: "EXTERNAL_REF",
           attributes: [
@@ -180,4 +180,48 @@ test "missing time and vocabulary inputs from baseline now import" {
   assert_eq(parse(xml).times[0].milliseconds, None)
   let d = parse(compatibility_xml())
   assert_eq(vocabulary_choices(d, "pos", "zho")[0].value, "名词")
+}
+
+///|
+test "reselecting a controlled value keeps both owner and attribute order" {
+  let xml = compatibility_xml()
+    .replace(
+      old="CVE_REF=\"noun\"",
+      new="LANG_REF=\"zho\" CVE_REF=\"noun\" EXT_REF=\"er\"",
+    )
+    .replace(
+      old="</REF_ANNOTATION></ANNOTATION></TIER>",
+      new="</REF_ANNOTATION></ANNOTATION><ANNOTATION><REF_ANNOTATION ANNOTATION_ID=\"p2\" ANNOTATION_REF=\"w2\" LANG_REF=\"eng\" CVE_REF=\"verb\"><ANNOTATION_VALUE>verb</ANNOTATION_VALUE></REF_ANNOTATION></ANNOTATION></TIER>",
+    )
+  let doc = parse(xml)
+  let file = parse_file(xml)
+  let same = set_controlled_value(doc, "p1", "noun", "zho")
+  assert_eq(same, doc)
+  assert_eq(file_select_cv(file, "p1", "noun", "zho"), file)
+  let changed = set_controlled_value(doc, "p1", "verb", "eng")
+  assert_eq(
+    changed.extensions.annotation_attributes.map(a => a.id),
+    doc.extensions.annotation_attributes.map(a => a.id),
+  )
+  assert_eq(parse(write(changed)), changed)
+  assert_eq(set_controlled_value(changed, "p1", "noun", "zho"), doc)
+  let f = file_select_cv(file, "p1", "verb", "eng")
+  assert_eq(file_select_cv(f, "p1", "noun", "zho"), file)
+  assert_eq(file_document(f), changed)
+  let unbound = xml.replace(
+    old=" LANG_REF=\"zho\" CVE_REF=\"noun\" EXT_REF=\"er\"",
+    new="",
+  )
+  let first = set_controlled_value(parse(unbound), "p1", "noun", "zho")
+  assert_eq(first.extensions.annotation_attributes.map(a => a.id), [
+    "根", "p1", "p2",
+  ])
+  assert_eq(first, parse(write(first)))
+  assert_eq(
+    first,
+    file_document(file_select_cv(parse_file(unbound), "p1", "noun", "zho")),
+  )
+  same.extensions.annotation_attributes.clear()
+  assert_eq(doc, parse(xml))
+  assert_eq(file, parse_file(xml))
 }

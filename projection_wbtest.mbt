@@ -132,3 +132,38 @@ test "typed whitespace collapses every character reference, not only the first" 
     _ => fail("inner whitespace in number accepted")
   }
 }
+
+///|
+test "schema instance QNames are canonical at both interchange boundaries" {
+  let ns = "http://www.w3.org/2001/XMLSchema-instance"
+  let original = split_with_idle_xml()
+    .replace(old="AUTHOR=", new="xmlns:i=\"\{ns}\" AUTHOR=")
+    .replace(old="<HEADER/>", new="<HEADER i:type=\"headType\"/>")
+    .replace(
+      old="<CONSTRAINT ",
+      new="<CONSTRAINT xmlns:z=\"\{ns}\" z:type=\"constraintType\" ",
+    )
+  let padded = original
+    .replace(old="headType", new=" &#x9;headType &#xD;")
+    .replace(old="constraintType", new=" constraintType ")
+  let file = parse_file(original)
+  let f = parse_file(padded)
+  assert_eq(f, file)
+  assert_eq(write_file(f), write_file(file))
+  let raw = file_map(file.root, fn(e) {
+    {
+      ..e,
+      attributes: e.attributes.map(a => {
+        if a.0 == "i:type" || a.0 == "z:type" {
+          (a.0, " " + a.1 + " ")
+        } else {
+          a
+        }
+      }),
+    }
+  })
+  assert_eq(write_file({ root: raw, }), write_file(file))
+  assert_true(write_file({ root: raw, }).contains("i:type=\"headType\""))
+  assert_eq(parse_file(write_file({ root: raw, })), file)
+  assert_eq(parse(padded), parse(original))
+}

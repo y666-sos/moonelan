@@ -28,6 +28,8 @@ def main():
     forbidden = ('eaf30_generated.mbt', 'build_eaf30_rules.py', '.xsd')
     require(not any(name.lower().endswith(forbidden) for name in tracked if (ROOT / name).is_file()),
             'Do not redistribute extracted rules, their generator or third-party schemas')
+    missing = sorted(p.name for p in ROOT.glob('*.mbt') if p.name not in tracked)
+    require(not missing, 'MoonBit sources missing from Git snapshot: ' + ', '.join(missing))
     rows = metrics()
     total = sum(row['substantive'] for row in rows)
     require(total >= 1500, 'Production MoonBit lines below 1500')

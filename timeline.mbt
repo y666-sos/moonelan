@@ -26,7 +26,17 @@ fn exact_time(ix : GraphIndex, slot : String) -> Int64 raise EafError {
 ///|
 /// References inherit both optional boundaries of their alignable ancestor.
 pub fn annotation_timing(d : Document, id : String) -> Timing raise EafError {
-  let ix = graph_index(d, default_limits())
+  default_limits().annotation_timing(d, id)
+}
+
+///|
+/// `annotation_timing` with explicit limits for this operation and all nested checks.
+pub fn Limits::annotation_timing(
+  limits : Limits,
+  d : Document,
+  id : String,
+) -> Timing raise EafError {
+  let ix = graph_index(d, limits)
   timing_from_index(d, ix, id)
 }
 
@@ -72,9 +82,17 @@ fn check_partial_timeline(d : Document) -> Unit raise EafError {
       }
     }
   }
+  check_slot_bounds(d.times, starts)
+}
+
+///|
+fn check_slot_bounds(
+  slots : Array[TimeSlot],
+  starts : Map[String, Array[String]],
+) -> Unit raise EafError {
   let bounds : Map[String, Int64] = Map([])
   let mut earliest = 0L
-  for slot in d.times {
+  for slot in slots {
     if starts.get(slot.id) is Some(ids) {
       for lo in ids {
         guard bounds.get(lo) is Some(start) else {
@@ -98,27 +116,18 @@ fn check_partial_timeline(d : Document) -> Unit raise EafError {
 }
 
 ///|
-/// Coordinates for containment and subdivision checks, not inferred milliseconds.
-/// With missing values TIME_ORDER supplies ordering; known equal times coincide.
-fn structural_spans(
-  d : Document,
-  ix : GraphIndex,
-) -> Map[String, Span] raise EafError {
-  if !d.times.any(fn(s) { s.milliseconds == None }) {
-    return resolved_spans(d, ix)
-  }
-  check_partial_timeline(d)
+fn slot_coordinates(slots : Array[TimeSlot]) -> Map[String, Int64] {
   let coordinates : Map[String, Int64] = Map([])
   // Equal anchors force every intervening slot to the same coordinate.
   // Each intervening slot is visited at most once across all tied runs.
   let mut last_known = -1
   let mut last_ms = 0L
   let mut rank = 0L
-  for i, s in d.times {
+  for i, s in slots {
     if s.milliseconds is Some(ms) {
       if ms == last_ms {
         for j = last_known + 1; j < i; j = j + 1 {
-          coordinates[d.times[j].id] = rank
+          coordinates[slots[j].id] = rank
         }
       } else {
         rank = i.to_int64()
@@ -134,6 +143,21 @@ fn structural_spans(
       }
     }
   }
+  coordinates
+}
+
+///|
+/// Coordinates for containment and subdivision checks, not inferred milliseconds.
+/// With missing values TIME_ORDER supplies ordering; known equal times coincide.
+fn structural_spans(
+  d : Document,
+  ix : GraphIndex,
+) -> Map[String, Span] raise EafError {
+  if !d.times.any(fn(s) { s.milliseconds == None }) {
+    return resolved_spans(d, ix)
+  }
+  check_partial_timeline(d)
+  let coordinates = slot_coordinates(d.times)
   let spans : Map[String, Span] = Map([])
   for ti in ix.order {
     for a in d.tiers[ti].annotations {

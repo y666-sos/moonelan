@@ -1,20 +1,32 @@
 ///|
-/// Serialize the supported EAF subset using the ecosystem XML writer.
+/// Serialize the validated EAF subset without expanding ordinary XML literals.
 /// Tier storage order and annotation values are preserved exactly.
 pub fn write(d : Document) -> String raise EafError {
-  let ix = validated_graph(d, default_limits())
-  write_xml(d, ix.xml_ids) catch {
-    _ => raise Xml("cannot serialize invalid XML content")
-  }
+  default_limits().write(d)
 }
 
 ///|
-fn write_xml(
-  d : Document,
-  xml_ids : Map[String, Bool],
-) -> String raise @xml.WriterError {
-  let w = @xml.Writer::new()
-  w.start_element("ANNOTATION_DOCUMENT", [
+/// `write` with explicit limits for this operation and all nested checks.
+pub fn Limits::write(limits : Limits, d : Document) -> String raise EafError {
+  ignore(validated_graph(d, limits))
+  encode_root(document_root(d), limits, graph=true)
+}
+
+///|
+fn element(
+  name : String,
+  attributes : Array[(String, String)],
+  children~ : Array[Element] = [],
+  text~ : String = "",
+) -> Element {
+  { name, attributes, children, text, }
+}
+
+///|
+/// Use the same independent tree for graph-to-file projection and XML
+/// serialization. No intermediate XML or additional reader budgets.
+fn document_root(d : Document) -> Element {
+  let root = element("ANNOTATION_DOCUMENT", [
     ("AUTHOR", d.author),
     ("DATE", d.date),
     ("FORMAT", d.version),
@@ -27,10 +39,10 @@ fn write_xml(
   ])
   for e in d.extensions.elements {
     if e.name == "LICENSE" {
-      write_element(w, e)
+      root.children.push(element_copy(e))
     }
   }
-  w.start_element(
+  let header = element(
     "HEADER",
     [("TIME_UNITS", "milliseconds")] + d.extensions.header_attributes,
   )
@@ -45,42 +57,45 @@ fn write_xml(
         group[index].values
       }
     }
-    w.empty_element(
-      "MEDIA_DESCRIPTOR",
-      [
-        ("MEDIA_URL", m.url),
-        ("RELATIVE_MEDIA_URL", m.relative_url),
-        ("MIME_TYPE", m.mime_type),
-        ("TIME_ORIGIN", m.time_origin.to_string()),
-      ] +
-      extra,
+    header.children.push(
+      element(
+        "MEDIA_DESCRIPTOR",
+        [
+          ("MEDIA_URL", m.url),
+          ("RELATIVE_MEDIA_URL", m.relative_url),
+          ("MIME_TYPE", m.mime_type),
+          ("TIME_ORIGIN", m.time_origin.to_string()),
+        ] +
+        extra,
+      ),
     )
   }
   for e in d.extensions.header_elements {
-    write_element(w, e)
+    header.children.push(element_copy(e))
   }
   for (name, value) in d.properties {
-    w.start_element(
-      "PROPERTY",
-      if name.is_empty() {
-        []
-      } else {
-        [("NAME", name)]
-      },
+    header.children.push(
+      element(
+        "PROPERTY",
+        if name.is_empty() {
+          []
+        } else {
+          [("NAME", name)]
+        },
+        text=value,
+      ),
     )
-    w.text(value)
-    w.end_element("PROPERTY")
   }
-  w.end_element("HEADER")
-  w.start_element("TIME_ORDER", [])
+  root.children.push(header)
+  let times = element("TIME_ORDER", [])
   for s in d.times {
     let attrs = [("TIME_SLOT_ID", s.id)]
     if s.milliseconds is Some(ms) {
       attrs.push(("TIME_VALUE", ms.to_string()))
     }
-    w.empty_element("TIME_SLOT", attrs)
+    times.children.push(element("TIME_SLOT", attrs))
   }
-  w.end_element("TIME_ORDER")
+  root.children.push(times)
   for t in d.tiers {
     let attrs = [
       ("TIER_ID", t.id),
@@ -91,12 +106,11 @@ fn write_xml(
     if t.parent is Some(p) {
       attrs.push(("PARENT_REF", p))
     }
-    w.start_element(
+    let tier = element(
       "TIER",
       attrs + object_attrs(d.extensions.tier_attributes, t.id),
     )
     for a in t.annotations {
-      w.start_element("ANNOTATION", [])
       let (tag, aa) = match a {
         Aligned(id, lo, hi, _) =>
           (
@@ -115,17 +129,14 @@ fn write_xml(
           ("REF_ANNOTATION", aa)
         }
       }
-      w.start_element(
+      let annotation = element(
         tag,
         aa + object_attrs(d.extensions.annotation_attributes, annotation_id(a)),
+        children=[element("ANNOTATION_VALUE", [], text=annotation_value(a))],
       )
-      w.start_element("ANNOTATION_VALUE", [])
-      w.text(annotation_value(a))
-      w.end_element("ANNOTATION_VALUE")
-      w.end_element(tag)
-      w.end_element("ANNOTATION")
+      tier.children.push(element("ANNOTATION", [], children=[annotation]))
     }
-    w.end_element("TIER")
+    root.children.push(tier)
   }
   for t in d.types {
     let attrs = [
@@ -142,34 +153,33 @@ fn write_xml(
     if t.constraint != Independent {
       attrs.push(("CONSTRAINTS", constraint_name(t.constraint)))
     }
-    w.empty_element(
-      "LINGUISTIC_TYPE",
-      attrs + object_attrs(d.extensions.type_attributes, t.id),
+    root.children.push(
+      element(
+        "LINGUISTIC_TYPE",
+        attrs + object_attrs(d.extensions.type_attributes, t.id),
+      ),
     )
   }
   for name in ["LOCALE", "LANGUAGE"] {
     for e in d.extensions.elements {
       if e.name == name {
-        write_element(w, e)
+        root.children.push(element_copy(e))
       }
     }
   }
   let declared = d.extensions.elements.filter(fn(e) { e.name == "CONSTRAINT" })
   for e in declared {
-    write_element(w, e)
+    root.children.push(element_copy(e))
   }
   for
     c in [TimeSubdivision, IncludedIn, SymbolicAssociation, SymbolicSubdivision] {
     let name = constraint_name(c)
-    if (declared.is_empty() && !xml_ids.contains(name)) ||
-      (
-        d.types.any(fn(t) { t.constraint == c }) &&
-        !declared.any(fn(e) { attr(e.attributes, "STEREOTYPE") == Some(name) })
-      ) {
-      w.empty_element("CONSTRAINT", [
-        ("STEREOTYPE", name),
-        ("DESCRIPTION", name),
-      ])
+    // Unused declarations would reserve XML IDs after a save or projection.
+    if d.types.any(fn(t) { t.constraint == c }) &&
+      !declared.any(fn(e) { attr(e.attributes, "STEREOTYPE") == Some(name) }) {
+      root.children.push(
+        element("CONSTRAINT", [("STEREOTYPE", name), ("DESCRIPTION", name)]),
+      )
     }
   }
   for
@@ -178,10 +188,9 @@ fn write_xml(
     ] {
     for e in d.extensions.elements {
       if e.name == name {
-        write_element(w, e)
+        root.children.push(element_copy(e))
       }
     }
   }
-  w.end_element("ANNOTATION_DOCUMENT")
-  w.to_string()
+  root
 }
